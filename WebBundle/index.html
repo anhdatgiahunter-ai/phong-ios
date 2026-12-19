@@ -839,10 +839,10 @@
         const faceW = best.bw;
         const topY = best.minY;
         const centerX = (best.minX + best.maxX) * 0.5;
-        const centerY = topY + faceW * 0.44;
+        const centerY = topY + faceW * 0.27;
         state.faceX = Math.max(0.15, Math.min(0.85, (centerX * step) / w));
         state.faceY = Math.max(0.15, Math.min(0.85, (centerY * step) / h));
-        state.faceR = Math.max(0.11, Math.min(0.38, (faceW * step * 0.56) / Math.min(w, h)));
+        state.faceR = Math.max(0.11, Math.min(0.38, (faceW * step * 0.58) / Math.min(w, h)));
         state.landmarks = null;
         syncFaceGuideUI();
         render();
