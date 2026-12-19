@@ -136,6 +136,45 @@
       z-index: 8;
     }
     .stage-badge.show { opacity: 1; }
+    canvas#histogram {
+      position: absolute; top: 10px; right: 12px;
+      width: 118px; height: 50px;
+      background: rgba(14,14,18,0.78);
+      backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+      border: 1px solid rgba(255,255,255,0.14);
+      border-radius: 8px;
+      display: none; pointer-events: none; z-index: 8;
+    }
+    canvas#histogram.show { display: block; }
+    .curve-box {
+      display: flex; align-items: center; gap: 10px;
+    }
+    canvas#curveCanvas {
+      width: 128px; height: 110px; flex: 0 0 128px;
+      background: #101014; border: 1px solid var(--border);
+      border-radius: 10px; touch-action: none; cursor: crosshair;
+    }
+    .curve-side {
+      flex: 1 1 auto; display: flex; flex-direction: column; gap: 6px; min-width: 0;
+    }
+    .hsl-dots {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      padding: 2px 2px 4px;
+    }
+    .hsl-dot {
+      width: 26px; height: 26px; border-radius: 50%;
+      border: 2px solid rgba(255,255,255,0.18); cursor: pointer;
+      position: relative; transition: transform 0.12s;
+    }
+    .hsl-dot.active { border-color: #fff; transform: scale(1.16); box-shadow: 0 0 0 2px var(--accent); }
+    .hsl-dot.modified::after {
+      content: ""; position: absolute; bottom: -6px; left: 50%; transform: translateX(-50%);
+      width: 4px; height: 4px; border-radius: 50%; background: var(--accent);
+    }
+    .hsl-sliders { display: flex; flex-direction: column; gap: 2px; }
+    .mini-row { display: flex; align-items: center; gap: 8px; font-size: 11px; }
+    .mini-lbl { width: 52px; color: var(--muted); font-weight: 600; flex: 0 0 52px; }
+    .mini-val { width: 32px; text-align: right; color: var(--accent); font-weight: 700; font-variant-numeric: tabular-nums; flex: 0 0 32px; }
     .stage-fabs {
       position: absolute; left: 12px; right: 12px; bottom: 10px;
       display: flex; align-items: center; justify-content: space-between;
@@ -342,6 +381,7 @@
       </div>
       <div class="brand"><span class="brand-dot"></span>Phong</div>
       <div class="top-group">
+        <button class="icon-btn" id="btnHist" title="Biểu đồ màu RGB">📊</button>
         <button class="icon-btn" id="btnResetAll" title="Đặt lại tất cả">↺</button>
         <button class="pill-btn pill-export" id="btnExport">Lưu ảnh</button>
       </div>
@@ -355,6 +395,7 @@
           <div class="face-guide-resize" id="faceResize">⤡</div>
         </div>
       </div>
+      <canvas id="histogram" width="128" height="54"></canvas>
       <div class="stage-badge" id="badge">Ảnh gốc</div>
       <div class="stage-fabs">
         <div style="display:flex;gap:6px;">
@@ -384,6 +425,14 @@
       <button class="tab-btn" data-tab="light">
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/></svg>
         <span>Ánh sáng</span>
+      </button>
+      <button class="tab-btn" data-tab="curve">
+        <svg viewBox="0 0 24 24"><path d="M3 20C8 20 8 4 21 4"/><circle cx="7" cy="17" r="1.5"/><circle cx="17" cy="7" r="1.5"/></svg>
+        <span>Đường cong</span>
+      </button>
+      <button class="tab-btn" data-tab="hsl">
+        <svg viewBox="0 0 24 24"><circle cx="9" cy="9" r="5"/><circle cx="15" cy="9" r="5"/><circle cx="12" cy="15" r="5"/></svg>
+        <span>Trộn HSL</span>
       </button>
       <button class="tab-btn" data-tab="color">
         <svg viewBox="0 0 24 24"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
@@ -486,11 +535,39 @@
     };
   </script>
   <script>
+    const HSL_BANDS = [
+      { id: "red", name: "Đỏ", color: "#ef4444", center: 0 },
+      { id: "orange", name: "Cam (Da)", color: "#f97316", center: 30 },
+      { id: "yellow", name: "Vàng", color: "#eab308", center: 60 },
+      { id: "green", name: "Xanh lá", color: "#22c55e", center: 120 },
+      { id: "aqua", name: "Ngọc lam", color: "#06b6d4", center: 180 },
+      { id: "blue", name: "Xanh dương", color: "#3b82f6", center: 225 },
+      { id: "purple", name: "Tím", color: "#a855f7", center: 275 },
+      { id: "magenta", name: "Hồng sen", color: "#ec4899", center: 325 }
+    ];
+
+    function makeDefaultHSL() {
+      const h = {};
+      for (const b of HSL_BANDS) h[b.id] = { h: 0, s: 0, l: 0 };
+      return h;
+    }
+
+    function makeDefaultCurves() {
+      return {
+        rgb: [0, 64, 128, 192, 255],
+        r:   [0, 64, 128, 192, 255],
+        g:   [0, 64, 128, 192, 255],
+        b:   [0, 64, 128, 192, 255]
+      };
+    }
+
     const DEFAULT_STATE = {
       preset: "goc", presetStrength: 100,
-      exposure: 0, contrast: 0, highlights: 0, shadows: 0,
+      exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0,
       temp: 0, tint: 0, vibrance: 0, saturation: 0,
-      clarity: 0, vignette: 0, grain: 0, fade: 0,
+      clarity: 0, dehaze: 0, vignette: 0, grain: 0, fade: 0,
+      curves: makeDefaultCurves(),
+      hsl: makeDefaultHSL(),
       // Beauty & Reshape
       skinSmooth: 0, skinWhiten: 0, faceSlim: 0, noseSlim: 0, eyeBig: 0, hairVolume: 0,
       // Makeup
@@ -626,7 +703,9 @@
         { key: "exposure", label: "Phơi sáng", icon: "☀", min: -100, max: 100 },
         { key: "contrast", label: "Tương phản", icon: "◐", min: -100, max: 100 },
         { key: "highlights", label: "Vùng sáng", icon: "✺", min: -100, max: 100 },
-        { key: "shadows", label: "Vùng tối", icon: "☾", min: -100, max: 100 }
+        { key: "shadows", label: "Vùng tối", icon: "☾", min: -100, max: 100 },
+        { key: "whites", label: "Vùng trắng", icon: "○", min: -100, max: 100 },
+        { key: "blacks", label: "Vùng đen", icon: "●", min: -100, max: 100 }
       ],
       color: [
         { key: "temp", label: "Nhiệt độ", icon: "🌡", min: -100, max: 100 },
@@ -636,6 +715,7 @@
       ],
       effects: [
         { key: "clarity", label: "Độ nét", icon: "◈", min: 0, max: 100 },
+        { key: "dehaze", label: "Khử sương", icon: "🌫", min: -50, max: 100 },
         { key: "vignette", label: "Tối góc", icon: "◎", min: 0, max: 100 },
         { key: "grain", label: "Hạt phim", icon: "░", min: 0, max: 100 },
         { key: "fade", label: "Phim mờ", icon: "☁", min: 0, max: 100 }
@@ -655,6 +735,9 @@
     let activePresetCat = "all";
     let activeBeautyTool = "skinSmooth";
     let activeMakeupPart = "lipAlpha";
+    let activeCurveCh = "rgb";
+    let activeHslBand = "orange";
+    let showHistogram = false;
     let activeTool = { light: "exposure", color: "temp", effects: "clarity" };
     let comparing = false;
     let showFaceGuide = false;
@@ -673,6 +756,8 @@
     const faceGuide = document.getElementById("faceGuide");
     const btnFaceGuide = document.getElementById("btnFaceGuide");
     const btnAutoFace = document.getElementById("btnAutoFace");
+    const histCanvas = document.getElementById("histogram");
+    const hctx = histCanvas.getContext("2d");
 
     function showToast(msg) {
       toastEl.textContent = msg;
@@ -893,7 +978,7 @@
     function getEffectiveParams(st) {
       const p = PRESETS.find(x => x.id === st.preset) || PRESETS[0];
       const k = (st.presetStrength ?? 100) / 100;
-      const keys = ["exposure","contrast","highlights","shadows","temp","tint","vibrance","saturation","clarity","vignette","grain","fade"];
+      const keys = ["exposure","contrast","highlights","shadows","whites","blacks","temp","tint","vibrance","saturation","clarity","dehaze","vignette","grain","fade"];
       const out = {};
       for (const key of keys) out[key] = (st[key] || 0) + ((p.vals[key] || 0) * k);
       const stTint = p.vals.shadowTint || [0, 0, 0];
@@ -1031,20 +1116,123 @@
       return out;
     }
 
-    // 2. Skin-Aware Smoothing & Whitening + Film Color Pipeline
+    // Tone Curve 5-point monotonic LUT builder (0..255)
+    function buildCurveLUT(pts) {
+      const xs = [0, 64, 128, 192, 255];
+      const lut = new Uint8Array(256);
+      // Catmull-Rom / monotone cubic interpolation across 5 control points
+      for (let i = 0; i < 256; i++) {
+        let seg = 0;
+        while (seg < 3 && i > xs[seg + 1]) seg++;
+        const x0 = xs[seg], x1 = xs[seg + 1];
+        const t = (i - x0) / (x1 - x0);
+        const p0 = pts[Math.max(0, seg - 1)];
+        const p1 = pts[seg];
+        const p2 = pts[seg + 1];
+        const p3 = pts[Math.min(4, seg + 2)];
+        const t2 = t * t, t3 = t2 * t;
+        const val = 0.5 * ((2 * p1) + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3);
+        lut[i] = val < 0 ? 0 : val > 255 ? 255 : Math.round(val);
+      }
+      return lut;
+    }
+
+    function isIdentityCurve(pts) {
+      return pts[0] === 0 && pts[1] === 64 && pts[2] === 128 && pts[3] === 192 && pts[4] === 255;
+    }
+
+    function hasActiveHSL(hsl) {
+      if (!hsl) return false;
+      for (const b of HSL_BANDS) {
+        const v = hsl[b.id];
+        if (v && (v.h !== 0 || v.s !== 0 || v.l !== 0)) return true;
+      }
+      return false;
+    }
+
+    function rgbToHsl(r, g, b) {
+      r /= 255; g /= 255; b /= 255;
+      const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+      let h = 0, s = 0, l = (mx + mn) * 0.5;
+      if (mx !== mn) {
+        const d = mx - mn;
+        s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+        if (mx === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
+        else if (mx === g) h = ((b - r) / d + 2) * 60;
+        else h = ((r - g) / d + 4) * 60;
+      }
+      return [h, s, l];
+    }
+
+    function hslToRgb(h, s, l) {
+      h = ((h % 360) + 360) % 360;
+      const c = (1 - Math.abs(2 * l - 1)) * s;
+      const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+      const m = l - c * 0.5;
+      let r = 0, g = 0, b = 0;
+      if (h < 60) { r = c; g = x; }
+      else if (h < 120) { r = x; g = c; }
+      else if (h < 180) { g = c; b = x; }
+      else if (h < 240) { g = x; b = c; }
+      else if (h < 300) { r = x; b = c; }
+      else { r = c; b = x; }
+      return [(r + m) * 255, (g + m) * 255, (b + m) * 255];
+    }
+
+    function drawHistogram(imgData) {
+      if (!showHistogram || !imgData) return;
+      const d = imgData.data;
+      const hr = new Uint32Array(64), hg = new Uint32Array(64), hb = new Uint32Array(64);
+      for (let i = 0; i < d.length; i += 16) {
+        hr[d[i] >> 2]++; hg[d[i + 1] >> 2]++; hb[d[i + 2] >> 2]++;
+      }
+      let mx = 1;
+      for (let i = 1; i < 63; i++) {
+        if (hr[i] > mx) mx = hr[i]; if (hg[i] > mx) mx = hg[i]; if (hb[i] > mx) mx = hb[i];
+      }
+      const W = histCanvas.width, H = histCanvas.height;
+      hctx.clearRect(0, 0, W, H);
+      hctx.globalCompositeOperation = "screen";
+      const drawCh = (arr, col) => {
+        hctx.fillStyle = col;
+        hctx.beginPath(); hctx.moveTo(0, H);
+        for (let i = 0; i < 64; i++) {
+          const x = (i / 63) * W;
+          const y = H - Math.min(1, arr[i] / mx) * (H - 4);
+          hctx.lineTo(x, y);
+        }
+        hctx.lineTo(W, H); hctx.closePath(); hctx.fill();
+      };
+      drawCh(hr, "rgba(255,80,80,0.65)");
+      drawCh(hg, "rgba(80,235,120,0.65)");
+      drawCh(hb, "rgba(80,150,255,0.65)");
+      hctx.globalCompositeOperation = "source-over";
+    }
+
+    // 2. Skin-Aware Smoothing & Whitening + Lightroom Pro (Whites/Blacks/Dehaze/Curve/HSL) + Film Color Pipeline
     function applyAdjustments(srcData, dstData, params, w, h, beauty) {
       const src = srcData.data;
       const dst = dstData.data;
       const smoothAmt = beauty ? (beauty.skinSmooth / 100) : 0;
       const whitenAmt = beauty ? (beauty.skinWhiten / 100) : 0;
+      const curves = beauty ? beauty.curves : null;
+      const hslCfg = beauty ? beauty.hsl : null;
+      const useHsl = hasActiveHSL(hslCfg);
+      const lutRGB = (curves && !isIdentityCurve(curves.rgb)) ? buildCurveLUT(curves.rgb) : null;
+      const lutR = (curves && !isIdentityCurve(curves.r)) ? buildCurveLUT(curves.r) : null;
+      const lutG = (curves && !isIdentityCurve(curves.g)) ? buildCurveLUT(curves.g) : null;
+      const lutB = (curves && !isIdentityCurve(curves.b)) ? buildCurveLUT(curves.b) : null;
 
       const expMult = Math.pow(2, params.exposure / 65);
-      const contrastF = (params.contrast / 100) * 1.15;
+      const dehazeAmt = (params.dehaze || 0) / 100;
+      const contrastF = (params.contrast / 100) * 1.15 + dehazeAmt * 0.35;
       const cSlope = contrastF >= 0 ? 1 + contrastF : 1 / (1 - contrastF);
       const hiAmt = params.highlights / 100;
       const shAmt = params.shadows / 100;
+      const whAmt = (params.whites || 0) / 100;
+      const blAmt = (params.blacks || 0) / 100;
       const tempR = params.temp * 0.45, tempB = -params.temp * 0.45, tintG = params.tint * 0.35;
-      const satMult = Math.max(0, 1 + params.saturation / 100);
+      const satMult = Math.max(0, 1 + params.saturation / 100 + dehazeAmt * 0.2);
       const vibAmt = params.vibrance / 100;
       const fadeAmt = (params.fade / 100) * 48;
       const clarityAmt = (params.clarity / 100) * 0.35;
@@ -1104,6 +1292,19 @@
           const boost = shAmt * (0.5 - lum) * 95;
           r += boost; g += boost; b += boost;
         }
+        // Lightroom Whites & Blacks + Dehaze black-point pull
+        if (whAmt !== 0 && lum > 0.65) {
+          const wBoost = whAmt * ((lum - 0.65) / 0.35) * 65;
+          r += wBoost; g += wBoost; b += wBoost;
+        }
+        if (blAmt !== 0 && lum < 0.35) {
+          const bBoost = blAmt * ((0.35 - lum) / 0.35) * 65;
+          r += bBoost; g += bBoost; b += bBoost;
+        }
+        if (dehazeAmt !== 0) {
+          const dhPull = dehazeAmt * 22 * (1 - lum * 0.5);
+          r -= dhPull; g -= dhPull; b -= dhPull;
+        }
         if (hasSplit) {
           const shW = (1 - lum) * (1 - lum), hiW = lum * lum;
           r += sR * shW + hR * hiW; g += sG * shW + hG * hiW; b += sB * shW + hB * hiW;
@@ -1143,9 +1344,49 @@
           r += n; g += n; b += n;
         }
 
-        dst[i] = r < 0 ? 0 : r > 255 ? 255 : r;
-        dst[i + 1] = g < 0 ? 0 : g > 255 ? 255 : g;
-        dst[i + 2] = b < 0 ? 0 : b > 255 ? 255 : b;
+        // 8-Band Lightroom HSL Color Mixer
+        if (useHsl) {
+          const cr = r < 0 ? 0 : r > 255 ? 255 : r;
+          const cg = g < 0 ? 0 : g > 255 ? 255 : g;
+          const cb = b < 0 ? 0 : b > 255 ? 255 : b;
+          let [hh, ss, ll] = rgbToHsl(cr, cg, cb);
+          if (ss > 0.04) {
+            let dh = 0, ds = 0, dl = 0;
+            for (let k = 0; k < HSL_BANDS.length; k++) {
+              const band = HSL_BANDS[k];
+              const adj = hslCfg[band.id];
+              if (!adj || (adj.h === 0 && adj.s === 0 && adj.l === 0)) continue;
+              let dist = Math.abs(hh - band.center);
+              if (dist > 180) dist = 360 - dist;
+              if (dist < 48) {
+                const wt = (1 - dist / 48);
+                const w2 = wt * wt;
+                dh += adj.h * 0.45 * w2;
+                ds += (adj.s / 100) * w2;
+                dl += (adj.l / 100) * 0.35 * w2;
+              }
+            }
+            if (dh !== 0 || ds !== 0 || dl !== 0) {
+              hh = (hh + dh + 360) % 360;
+              ss = Math.max(0, Math.min(1, ss * (1 + ds)));
+              ll = Math.max(0, Math.min(1, ll + dl * (1 - Math.abs(2 * ll - 1))));
+              [r, g, b] = hslToRgb(hh, ss, ll);
+            }
+          }
+        }
+
+        // Tone Curves (RGB + R/G/B)
+        r = r < 0 ? 0 : r > 255 ? 255 : r;
+        g = g < 0 ? 0 : g > 255 ? 255 : g;
+        b = b < 0 ? 0 : b > 255 ? 255 : b;
+        if (lutRGB) { r = lutRGB[r | 0]; g = lutRGB[g | 0]; b = lutRGB[b | 0]; }
+        if (lutR) r = lutR[r | 0];
+        if (lutG) g = lutG[g | 0];
+        if (lutB) b = lutB[b | 0];
+
+        dst[i] = r;
+        dst[i + 1] = g;
+        dst[i + 2] = b;
         dst[i + 3] = src[i + 3];
       }
     }
@@ -1311,6 +1552,7 @@
         applyAdjustments(warped, out, getEffectiveParams(state), warped.width, warped.height, state);
         pctx.putImageData(out, 0, 0);
         applyMakeupOverlay(pctx, warped.width, warped.height, state);
+        if (showHistogram) drawHistogram(out);
       });
     }
 
@@ -1493,6 +1735,128 @@
           pushHistory(); render(); renderPanel();
         });
         panel.querySelectorAll("[data-part]").forEach(b => b.onclick = () => { activeMakeupPart = b.dataset.part; renderPanel(); });
+      } else if (activeTab === "curve") {
+        const chMeta = [
+          { id: "rgb", label: "RGB", color: "#f5f5f7" },
+          { id: "r", label: "Đỏ", color: "#ff5555" },
+          { id: "g", label: "Lá", color: "#44dd77" },
+          { id: "b", label: "Dương", color: "#4da6ff" }
+        ];
+        const curMeta = chMeta.find(c => c.id === activeCurveCh) || chMeta[0];
+        panel.innerHTML = `
+          <div class="curve-box">
+            <canvas id="curveCanvas" width="128" height="110"></canvas>
+            <div class="curve-side">
+              <div class="slider-header">
+                <span class="slider-title">Đường cong (${curMeta.label})</span>
+                <button class="reset-link" id="btnResetCurve">Đặt lại</button>
+              </div>
+              <div class="preset-cats">
+                ${chMeta.map(c => `<button class="cat-pill ${activeCurveCh === c.id ? "active" : ""}" data-ch="${c.id}" style="${activeCurveCh === c.id ? `border-color:${c.color};color:${c.color}` : ""}">${c.label}</button>`).join("")}
+              </div>
+              <div class="preset-cats">
+                <button class="cat-pill" id="btnCurveS">S-Curve</button>
+                <button class="cat-pill" id="btnCurveFade">Phim mờ</button>
+                <button class="cat-pill" id="btnCurveBright">Nâng sáng</button>
+              </div>
+            </div>
+          </div>
+        `;
+        const cv = document.getElementById("curveCanvas");
+        const cctx = cv.getContext("2d");
+        const drawCurveUI = () => {
+          const W = cv.width, H = cv.height;
+          cctx.clearRect(0, 0, W, H);
+          // Grid
+          cctx.strokeStyle = "rgba(255,255,255,0.08)"; cctx.lineWidth = 1;
+          for (let i = 1; i < 4; i++) {
+            cctx.beginPath(); cctx.moveTo(W*i/4, 0); cctx.lineTo(W*i/4, H); cctx.stroke();
+            cctx.beginPath(); cctx.moveTo(0, H*i/4); cctx.lineTo(W, H*i/4); cctx.stroke();
+          }
+          // Diagonal reference
+          cctx.strokeStyle = "rgba(255,255,255,0.16)";
+          cctx.beginPath(); cctx.moveTo(0, H); cctx.lineTo(W, 0); cctx.stroke();
+          // Active LUT curve
+          const pts = state.curves[activeCurveCh];
+          const lut = buildCurveLUT(pts);
+          cctx.strokeStyle = curMeta.color; cctx.lineWidth = 2;
+          cctx.beginPath();
+          for (let i = 0; i < 256; i += 2) {
+            const x = (i / 255) * W, y = H - (lut[i] / 255) * H;
+            if (i === 0) cctx.moveTo(x, y); else cctx.lineTo(x, y);
+          }
+          cctx.stroke();
+          // 5 Draggable control points
+          const xs = [0, 64, 128, 192, 255];
+          pts.forEach((py, idx) => {
+            const x = (xs[idx] / 255) * W, y = H - (py / 255) * H;
+            cctx.fillStyle = "#16161a"; cctx.strokeStyle = curMeta.color; cctx.lineWidth = 2;
+            cctx.beginPath(); cctx.arc(x, y, 4.5, 0, Math.PI * 2); cctx.fill(); cctx.stroke();
+          });
+        };
+        drawCurveUI();
+        let dragPt = -1;
+        const pickPt = (e) => {
+          const r = cv.getBoundingClientRect();
+          const nx = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+          return Math.round(nx * 4);
+        };
+        const setPtY = (e) => {
+          if (dragPt < 0) return;
+          const r = cv.getBoundingClientRect();
+          const ny = 1 - Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
+          state.curves[activeCurveCh][dragPt] = Math.round(ny * 255);
+          drawCurveUI(); render();
+        };
+        cv.onpointerdown = (e) => { dragPt = pickPt(e); cv.setPointerCapture(e.pointerId); setPtY(e); };
+        cv.onpointermove = (e) => setPtY(e);
+        cv.onpointerup = () => { if (dragPt >= 0) { dragPt = -1; pushHistory(); } };
+
+        panel.querySelectorAll("[data-ch]").forEach(b => b.onclick = () => { activeCurveCh = b.dataset.ch; renderPanel(); });
+        document.getElementById("btnResetCurve").onclick = () => { state.curves[activeCurveCh] = [0, 64, 128, 192, 255]; pushHistory(); render(); renderPanel(); };
+        document.getElementById("btnCurveS").onclick = () => { state.curves[activeCurveCh] = [0, 48, 128, 208, 255]; pushHistory(); render(); renderPanel(); };
+        document.getElementById("btnCurveFade").onclick = () => { state.curves[activeCurveCh] = [28, 72, 130, 194, 245]; pushHistory(); render(); renderPanel(); };
+        document.getElementById("btnCurveBright").onclick = () => { state.curves[activeCurveCh] = [0, 82, 152, 212, 255]; pushHistory(); render(); renderPanel(); };
+      } else if (activeTab === "hsl") {
+        const band = HSL_BANDS.find(b => b.id === activeHslBand) || HSL_BANDS[1];
+        const v = state.hsl[band.id];
+        panel.innerHTML = `
+          <div class="slider-header">
+            <span class="slider-title">Trộn màu HSL — <span style="color:${band.color}">${band.name}</span></span>
+            <button class="reset-link" id="btnResetHsl">Đặt lại màu này</button>
+          </div>
+          <div class="hsl-dots">
+            ${HSL_BANDS.map(b => {
+              const bv = state.hsl[b.id];
+              const mod = bv.h !== 0 || bv.s !== 0 || bv.l !== 0;
+              return `<button class="hsl-dot ${b.id === band.id ? "active" : ""} ${mod ? "modified" : ""}" style="background:${b.color}" data-band="${b.id}" title="${b.name}"></button>`;
+            }).join("")}
+          </div>
+          <div class="hsl-sliders">
+            <div class="mini-row">
+              <span class="mini-lbl">Sắc độ</span>
+              <input type="range" class="ios-slider" id="hslH" min="-100" max="100" value="${v.h}">
+              <span class="mini-val" id="hslHVal">${v.h > 0 ? "+"+v.h : v.h}</span>
+            </div>
+            <div class="mini-row">
+              <span class="mini-lbl">Bão hòa</span>
+              <input type="range" class="ios-slider" id="hslS" min="-100" max="100" value="${v.s}">
+              <span class="mini-val" id="hslSVal">${v.s > 0 ? "+"+v.s : v.s}</span>
+            </div>
+            <div class="mini-row">
+              <span class="mini-lbl">Độ sáng</span>
+              <input type="range" class="ios-slider" id="hslL" min="-100" max="100" value="${v.l}">
+              <span class="mini-val" id="hslLVal">${v.l > 0 ? "+"+v.l : v.l}</span>
+            </div>
+          </div>
+        `;
+        panel.querySelectorAll("[data-band]").forEach(b => b.onclick = () => { activeHslBand = b.dataset.band; renderPanel(); });
+        document.getElementById("btnResetHsl").onclick = () => { state.hsl[band.id] = { h: 0, s: 0, l: 0 }; pushHistory(); render(); renderPanel(); };
+        for (const [elId, valId, prop] of [["hslH","hslHVal","h"],["hslS","hslSVal","s"],["hslL","hslLVal","l"]]) {
+          const sl = document.getElementById(elId), vl = document.getElementById(valId);
+          sl.oninput = () => { const n = Number(sl.value); state.hsl[band.id][prop] = n; vl.textContent = n > 0 ? "+"+n : String(n); render(); };
+          sl.onchange = () => { pushHistory(); renderPanel(); };
+        }
       } else if (TOOL_GROUPS[activeTab]) {
         const tools = TOOL_GROUPS[activeTab];
         const cur = tools.find(t => t.key === activeTool[activeTab]) || tools[0];
@@ -1595,8 +1959,13 @@
     document.getElementById("btnRedo").onclick = () => {
       if (historyIdx < history.length - 1) { historyIdx++; state = JSON.parse(history[historyIdx]); prepareBaseBitmap(); render(); renderPanel(); syncFaceGuideUI(); updateUndoRedo(); }
     };
+    document.getElementById("btnHist").onclick = () => {
+      showHistogram = !showHistogram;
+      histCanvas.classList.toggle("show", showHistogram);
+      if (showHistogram) { render(); showToast("📊 Đã bật biểu đồ màu RGB"); }
+    };
     document.getElementById("btnResetAll").onclick = () => {
-      state = { ...DEFAULT_STATE }; prepareBaseBitmap(); pushHistory(); render(); renderPanel(); syncFaceGuideUI(); showToast("Đã đặt lại ảnh gốc");
+      state = { ...DEFAULT_STATE, curves: makeDefaultCurves(), hsl: makeDefaultHSL() }; prepareBaseBitmap(); pushHistory(); render(); renderPanel(); syncFaceGuideUI(); showToast("Đã đặt lại ảnh gốc");
     };
     document.getElementById("btnAuto").onclick = () => {
       state.exposure = 10; state.contrast = 12; state.highlights = -14; state.shadows = 20; state.vibrance = 16; state.skinSmooth = Math.max(state.skinSmooth, 30);
