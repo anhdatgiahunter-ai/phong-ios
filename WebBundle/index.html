@@ -835,14 +835,14 @@
       }
 
       if (best) {
-        // Focus on head portion if neck/chest is attached
-        const faceH = Math.min(best.bh, best.bw * 1.28);
+        // Width of the face cluster is reliable even when neck/bangs change vertical extent
+        const faceW = best.bw;
         const topY = best.minY;
         const centerX = (best.minX + best.maxX) * 0.5;
-        const centerY = topY + faceH * 0.50;
+        const centerY = topY + faceW * 0.44;
         state.faceX = Math.max(0.15, Math.min(0.85, (centerX * step) / w));
         state.faceY = Math.max(0.15, Math.min(0.85, (centerY * step) / h));
-        state.faceR = Math.max(0.11, Math.min(0.38, (Math.max(best.bw, faceH) * step * 0.52) / Math.min(w, h)));
+        state.faceR = Math.max(0.11, Math.min(0.38, (faceW * step * 0.56) / Math.min(w, h)));
         state.landmarks = null;
         syncFaceGuideUI();
         render();
