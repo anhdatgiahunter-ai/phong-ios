@@ -1,0 +1,56 @@
+name: Build Phong iOS IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    name: Build Phong-iPhone.ipa (arm64)
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Decompress WASM bundle for iOS app
+        run: |
+          if [ -f WebBundle/lightcraft_web_bg.wasm.gz ]; then
+            gunzip -f WebBundle/lightcraft_web_bg.wasm.gz
+          fi
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build Phong.app for iOS (arm64, unsigned)
+        run: |
+          xcodebuild \
+            -project Phong.xcodeproj \
+            -scheme Phong \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package Phong-iPhone.ipa
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/Phong.app Payload/Phong.app
+          zip -r -9 Phong-iPhone.ipa Payload
+          ls -lh Phong-iPhone.ipa
+
+      - name: Upload Phong-iPhone.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Phong-iPhone-IPA
+          path: Phong-iPhone.ipa
+          retention-days: 30

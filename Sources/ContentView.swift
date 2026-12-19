@@ -1,0 +1,168 @@
+import SwiftUI
+import WebKit
+import Photos
+
+struct ContentView: View {
+    var body: some View {
+        ZStack {
+            Color(red: 0.11, green: 0.11, blue: 0.11)
+                .ignoresSafeArea()
+            PhongWebView()
+                .ignoresSafeArea()
+        }
+    }
+}
+
+struct PhongWebView: UIViewRepresentable {
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
+
+        let schemeHandler = LocalBundleSchemeHandler()
+        config.setURLSchemeHandler(schemeHandler, forURLScheme: "phong")
+
+        // Bridge for saving exported photos to iOS Share Sheet / Photo Library
+        let userContentController = WKUserContentController()
+        userContentController.add(context.coordinator, name: "phongExport")
+        config.userContentController = userContentController
+
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.isOpaque = false
+        webView.backgroundColor = UIColor(red: 0.11, green: 0.11, blue: 0.11, alpha: 1.0)
+        webView.scrollView.backgroundColor = webView.backgroundColor
+        webView.scrollView.isScrollEnabled = false
+        webView.scrollView.bounces = false
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
+        webView.uiDelegate = context.coordinator
+        webView.navigationDelegate = context.coordinator
+        context.coordinator.webView = webView
+
+        if let url = URL(string: "phong://app/index.html") {
+            webView.load(URLRequest(url: url))
+        }
+        return webView
+    }
+
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
+
+    final class Coordinator: NSObject, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler {
+        weak var webView: WKWebView?
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.name == "phongExport",
+                  let dict = message.body as? [String: Any],
+                  let base64 = dict["data"] as? String,
+                  let filename = dict["filename"] as? String,
+                  let data = Data(base64Encoded: base64) else {
+                return
+            }
+            let tmpURL = FileManager.default.temporaryDirectory.appendingPathComponent(filename)
+            do {
+                try data.write(to: tmpURL)
+                DispatchQueue.main.async {
+                    guard let rootVC = Self.topViewController() else { return }
+                    let activityVC = UIActivityViewController(activityItems: [tmpURL], applicationActivities: nil)
+                    if let popover = activityVC.popoverPresentationController {
+                        popover.sourceView = rootVC.view
+                        popover.sourceRect = CGRect(x: rootVC.view.bounds.midX, y: rootVC.view.bounds.midY, width: 0, height: 0)
+                    }
+                    rootVC.present(activityVC, animated: true)
+                }
+            } catch {
+                print("Phong export error: \(error)")
+            }
+        }
+
+        func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+            guard let vc = Self.topViewController() else { completionHandler(); return }
+            let alert = UIAlertController(title: "Phong", message: message, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler() })
+            vc.present(alert, animated: true)
+        }
+
+        func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+            guard let vc = Self.topViewController() else { completionHandler(false); return }
+            let alert = UIAlertController(title: "Phong", message: message, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "Hủy", style: .cancel) { _ in completionHandler(false) })
+            alert.addAction(UIAlertAction(title: "Đồng ý", style: .default) { _ in completionHandler(true) })
+            vc.present(alert, animated: true)
+        }
+
+        private static func topViewController() -> UIViewController? {
+            guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
+                  let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController else {
+                return nil
+            }
+            var top = root
+            while let presented = top.presentedViewController {
+                top = presented
+            }
+            return top
+        }
+    }
+}
+
+final class LocalBundleSchemeHandler: NSObject, WKURLSchemeHandler {
+    private let webRoot: URL? = Bundle.main.resourceURL?.appendingPathComponent("WebBundle")
+
+    func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
+        guard let url = urlSchemeTask.request.url, let webRoot = webRoot else {
+            urlSchemeTask.didFailWithError(NSError(domain: "PhongScheme", code: 404))
+            return
+        }
+
+        var relPath = url.path
+        if relPath.isEmpty || relPath == "/" {
+            relPath = "index.html"
+        } else if relPath.hasPrefix("/") {
+            relPath.removeFirst()
+        }
+
+        let fileURL = webRoot.appendingPathComponent(relPath)
+        guard FileManager.default.fileExists(atPath: fileURL.path),
+              let data = try? Data(contentsOf: fileURL) else {
+            let response = HTTPURLResponse(url: url, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/plain"])!
+            urlSchemeTask.didReceive(response)
+            urlSchemeTask.didFinish()
+            return
+        }
+
+        let mimeType = Self.mimeType(for: fileURL.pathExtension.lowercased())
+        let headers: [String: String] = [
+            "Content-Type": mimeType,
+            "Content-Length": "\(data.count)",
+            "Cache-Control": "no-cache",
+            "Cross-Origin-Opener-Policy": "same-origin",
+            "Cross-Origin-Embedder-Policy": "require-corp",
+            "Cross-Origin-Resource-Policy": "same-origin"
+        ]
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)!
+        urlSchemeTask.didReceive(response)
+        urlSchemeTask.didReceive(data)
+        urlSchemeTask.didFinish()
+    }
+
+    func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {}
+
+    private static func mimeType(for ext: String) -> String {
+        switch ext {
+        case "html": return "text/html; charset=utf-8"
+        case "js", "mjs": return "text/javascript; charset=utf-8"
+        case "wasm": return "application/wasm"
+        case "css": return "text/css; charset=utf-8"
+        case "json": return "application/json"
+        case "webmanifest": return "application/manifest+json"
+        case "png": return "image/png"
+        case "jpg", "jpeg": return "image/jpeg"
+        case "svg": return "image/svg+xml"
+        case "otf": return "font/otf"
+        case "ttf": return "font/ttf"
+        default: return "application/octet-stream"
+        }
+    }
+}
