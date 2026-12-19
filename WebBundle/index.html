@@ -407,6 +407,84 @@
   <div class="toast" id="toast"></div>
   <input type="file" id="fileInput" accept="image/*">
 
+  <script type="module">
+    import { FilesetResolver, FaceLandmarker } from "./mediapipe/vision_bundle.js";
+    let mpLandmarker = null;
+    let mpLoading = null;
+
+    async function getMediaPipeLandmarker() {
+      if (mpLandmarker) return mpLandmarker;
+      if (mpLoading) return mpLoading;
+      mpLoading = (async () => {
+        const vision = await FilesetResolver.forVisionTasks("./mediapipe");
+        mpLandmarker = await FaceLandmarker.createFromOptions(vision, {
+          baseOptions: {
+            modelAssetPath: "./mediapipe/face_landmarker.task",
+            delegate: "CPU"
+          },
+          runningMode: "IMAGE",
+          numFaces: 1,
+          minFaceDetectionConfidence: 0.45,
+          minFacePresenceConfidence: 0.45
+        });
+        return mpLandmarker;
+      })();
+      return mpLoading;
+    }
+
+    function avgPts(lm, indices) {
+      let x = 0, y = 0;
+      for (const idx of indices) { x += lm[idx].x; y += lm[idx].y; }
+      return [x / indices.length, y / indices.length];
+    }
+
+    function mapIdx(lm, indices) {
+      return indices.map(idx => [lm[idx].x, lm[idx].y]);
+    }
+
+    window.__phongRunMediaPipe = async (canvas) => {
+      try {
+        const landmarker = await getMediaPipeLandmarker();
+        const res = landmarker.detect(canvas);
+        if (!res || !res.faceLandmarks || res.faceLandmarks.length === 0) return null;
+        const lm = res.faceLandmarks[0];
+        let minX = 1, maxX = 0, minY = 1, maxY = 0;
+        for (const p of lm) {
+          if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x;
+          if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y;
+        }
+        const fx = (minX + maxX) * 0.5;
+        const fy = (minY + maxY) * 0.5;
+        const fr = Math.max(maxX - minX, maxY - minY) * 0.52;
+        return {
+          source: "mediapipe-ai",
+          faceX: fx, faceY: fy, faceR: fr,
+          outerLips: mapIdx(lm, [61,185,40,39,37,0,267,269,270,409,291,375,321,405,314,17,84,181,91,146]),
+          innerLips: mapIdx(lm, [78,191,80,81,82,13,312,311,310,415,308,324,318,402,317,14,87,178,88,95]),
+          leftEyebrow: mapIdx(lm, [70,63,105,66,107]),
+          rightEyebrow: mapIdx(lm, [300,293,334,296,336]),
+          leftUpperLid: mapIdx(lm, [33,246,161,160,159,158,157,173,133]),
+          rightUpperLid: mapIdx(lm, [362,398,384,385,386,387,388,466,263]),
+          leftCheek: avgPts(lm, [50,117,118,101]),
+          rightCheek: avgPts(lm, [280,346,347,330]),
+          leftEyeCenter: avgPts(lm, [33,133,159,145]),
+          rightEyeCenter: avgPts(lm, [362,263,386,374]),
+          noseLeft: [lm[129].x, lm[129].y],
+          noseRight: [lm[358].x, lm[358].y],
+          noseCenter: [lm[1].x, lm[1].y],
+          jawLeft: avgPts(lm, [172,136,150]),
+          jawRight: avgPts(lm, [397,365,379]),
+          chin: [lm[152].x, lm[152].y],
+          foreheadTop: [lm[10].x, lm[10].y],
+          templeLeft: [lm[21].x, lm[21].y],
+          templeRight: [lm[251].x, lm[251].y]
+        };
+      } catch (err) {
+        console.warn("MediaPipe FaceLandmarker error:", err);
+        return null;
+      }
+    };
+  </script>
   <script>
     const DEFAULT_STATE = {
       preset: "goc", presetStrength: 100,
@@ -726,10 +804,10 @@
       img.src = url;
     }
 
-    // Automatic Subject / Face Detection:
-    // 1) Apple Vision Neural Engine on iPhone (.ipa)
-    // 2) Browser FaceDetector API (if available)
-    // 3) Offline Skin-Cluster + Eye-Symmetry Subject Detector (works everywhere offline!)
+    // Automatic REAL Human Face & 478-Point Landmark Detection:
+    // 1) MediaPipe Face Landmarker AI (478 real human landmarks, 100% offline!)
+    // 2) Native Apple Vision AI on iPhone (.ipa) as backup
+    // 3) Never falsely snaps onto walls/clothes — tells user cleanly if no human face found
     window.__phongApplyLandmarks = (res) => {
       if (res && typeof res.faceX === "number") {
         state.faceX = res.faceX;
@@ -738,117 +816,46 @@
         state.landmarks = res;
         syncFaceGuideUI();
         render();
-        showToast("🤖 Đã nhận diện khuôn mặt (" + (res.source === "apple-vision" ? "Apple Vision AI" : "Tự động") + ")");
+        showToast("🤖 Đã nhận diện khuôn mặt người (Apple Vision AI)");
       } else {
-        runOfflineFaceDetect(true);
+        showToast("Không thấy khuôn mặt người rõ — dùng 🎯 Khung mặt để căn tay");
       }
     };
 
     async function autoDetectFace(announce = true) {
       if (!baseImageData) return;
-      // Tier 1: Native iOS Apple Vision Framework
+      if (announce) showToast("🤖 AI đang nhận diện khuôn mặt người…");
+
+      // Tier 1: Real 478-Point MediaPipe Human Face Landmarker AI (works on PC, Safari, & iPhone offline!)
+      if (window.__phongRunMediaPipe) {
+        try {
+          const mp = await window.__phongRunMediaPipe(workCanvas);
+          if (mp) {
+            state.faceX = mp.faceX;
+            state.faceY = mp.faceY;
+            state.faceR = mp.faceR;
+            state.landmarks = mp;
+            syncFaceGuideUI();
+            render();
+            if (announce) showToast("🤖 Đã nhận diện khuôn mặt người (AI 478 điểm)");
+            return;
+          }
+        } catch (e) {
+          console.warn("MediaPipe fallback:", e);
+        }
+      }
+
+      // Tier 2: Native iOS Apple Vision Framework (when running inside Phong.ipa on iPhone)
       if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.phongDetectFace) {
         try {
-          const b64 = workCanvas.toDataURL("image/jpeg", 0.8).split(",")[1];
+          const b64 = workCanvas.toDataURL("image/jpeg", 0.85).split(",")[1];
           window.webkit.messageHandlers.phongDetectFace.postMessage({ data: b64 });
           return;
         } catch (_) {}
       }
-      // Tier 2: Browser FaceDetector API
-      if ("FaceDetector" in window) {
-        try {
-          const det = new window.FaceDetector({ fastMode: true, maxDetectedFaces: 1 });
-          const faces = await det.detect(workCanvas);
-          if (faces && faces.length > 0) {
-            const b = faces[0].boundingBox;
-            const w = workCanvas.width, h = workCanvas.height;
-            state.faceX = (b.x + b.width * 0.5) / w;
-            state.faceY = (b.y + b.height * 0.5) / h;
-            state.faceR = Math.max(b.width, b.height) * 0.55 / Math.min(w, h);
-            state.landmarks = null;
-            syncFaceGuideUI(); render();
-            if (announce) showToast("🤖 Đã tự nhận diện khuôn mặt");
-            return;
-          }
-        } catch (_) {}
-      }
-      // Tier 3: Offline Skin-Cluster + Symmetry Face Detector
-      runOfflineFaceDetect(announce);
-    }
 
-    function runOfflineFaceDetect(announce) {
-      if (!baseImageData) return;
-      const w = baseImageData.width, h = baseImageData.height, d = baseImageData.data;
-      const step = 4;
-      const gw = Math.ceil(w / step), gh = Math.ceil(h / step);
-      const skin = new Uint8Array(gw * gh);
-      let totalSkin = 0;
-      for (let gy = 0; gy < gh; gy++) {
-        const y = gy * step;
-        for (let gx = 0; gx < gw; gx++) {
-          const x = gx * step;
-          const i = (y * w + x) * 4;
-          const r = d[i], g = d[i + 1], b = d[i + 2];
-          const cb = 128 - 0.1687 * r - 0.3313 * g + 0.5 * b;
-          const cr = 128 + 0.5 * r - 0.4187 * g - 0.0813 * b;
-          if (r > 70 && g > 40 && b > 25 && r > g && r > b && cb >= 76 && cb <= 129 && cr >= 131 && cr <= 176) {
-            skin[gy * gw + gx] = 1;
-            totalSkin++;
-          }
-        }
-      }
-      if (totalSkin < gw * gh * 0.015) {
-        if (announce) showToast("Không thấy rõ khuôn mặt — kéo 🎯 Khung mặt để căn tay");
-        return;
-      }
-
-      // Connected-component search for largest face-like skin cluster
-      const visited = new Uint8Array(gw * gh);
-      let best = null;
-      const queue = new Int32Array(gw * gh);
-      for (let idx = 0; idx < gw * gh; idx++) {
-        if (!skin[idx] || visited[idx]) continue;
-        let head = 0, tail = 0;
-        queue[tail++] = idx; visited[idx] = 1;
-        let minX = gw, maxX = 0, minY = gh, maxY = 0, sumX = 0, sumY = 0, cnt = 0;
-        while (head < tail) {
-          const cur = queue[head++];
-          const cx = cur % gw, cy = (cur - cx) / gw;
-          if (cx < minX) minX = cx; if (cx > maxX) maxX = cx;
-          if (cy < minY) minY = cy; if (cy > maxY) maxY = cy;
-          sumX += cx; sumY += cy; cnt++;
-          const nbs = [cur - 1, cur + 1, cur - gw, cur + gw];
-          for (const nb of nbs) {
-            if (nb >= 0 && nb < gw * gh && skin[nb] && !visited[nb]) {
-              const nx = nb % gw;
-              if (Math.abs(nx - cx) <= 1) { visited[nb] = 1; queue[tail++] = nb; }
-            }
-          }
-        }
-        const bw = maxX - minX + 1, bh = maxY - minY + 1;
-        // Prefer upper-center portrait clusters with reasonable face size
-        const cyNorm = (sumY / cnt) / gh;
-        const score = cnt * (cyNorm < 0.72 ? 1.3 : 0.7);
-        if (cnt > 25 && bw >= 6 && bh >= 6 && (!best || score > best.score)) {
-          best = { score, minX, maxX, minY, maxY, cx: sumX / cnt, cy: sumY / cnt, bw, bh };
-        }
-      }
-
-      if (best) {
-        // Width of the face cluster is reliable even when neck/bangs change vertical extent
-        const faceW = best.bw;
-        const topY = best.minY;
-        const centerX = (best.minX + best.maxX) * 0.5;
-        const centerY = topY + faceW * 0.27;
-        state.faceX = Math.max(0.15, Math.min(0.85, (centerX * step) / w));
-        state.faceY = Math.max(0.15, Math.min(0.85, (centerY * step) / h));
-        state.faceR = Math.max(0.11, Math.min(0.38, (faceW * step * 0.58) / Math.min(w, h)));
-        state.landmarks = null;
-        syncFaceGuideUI();
-        render();
-        if (announce) showToast("🤖 Đã tự nhận diện khuôn mặt");
-      } else if (announce) {
-        showToast("Không thấy rõ khuôn mặt — kéo 🎯 Khung mặt để căn tay");
+      if (announce) {
+        showToast("Không phát hiện khuôn mặt người thật — kéo 🎯 Khung mặt nếu muốn chỉnh tay");
       }
     }
 
@@ -910,23 +917,29 @@
       const fx = st.faceX * w;
       const fy = st.faceY * h;
       const fr = st.faceR * Math.min(w, h);
+      const lm = st.landmarks;
 
-      // Feature anchor points relative to face oval
-      const jawL = [fx - fr * 0.72, fy + fr * 0.42], jawR = [fx + fr * 0.72, fy + fr * 0.42];
-      const jawTarget = [fx, fy + fr * 0.50];
+      // Use exact AI landmarks for Jaw, Nose, Hair, Eyes when detected!
+      const jawL = (lm && lm.jawLeft) ? [lm.jawLeft[0]*w, lm.jawLeft[1]*h] : [fx - fr * 0.72, fy + fr * 0.42];
+      const jawR = (lm && lm.jawRight) ? [lm.jawRight[0]*w, lm.jawRight[1]*h] : [fx + fr * 0.72, fy + fr * 0.42];
+      const jawTarget = (lm && lm.chin) ? [lm.chin[0]*w, lm.chin[1]*h] : [fx, fy + fr * 0.50];
       const jawRad = fr * 0.68;
       const slimAmt = (st.faceSlim / 100) * 0.24;
 
-      const noseL = [fx - fr * 0.16, fy + fr * 0.20], noseR = [fx + fr * 0.16, fy + fr * 0.20];
+      const noseL = (lm && lm.noseLeft) ? [lm.noseLeft[0]*w, lm.noseLeft[1]*h] : [fx - fr * 0.16, fy + fr * 0.20];
+      const noseR = (lm && lm.noseRight) ? [lm.noseRight[0]*w, lm.noseRight[1]*h] : [fx + fr * 0.16, fy + fr * 0.20];
+      const noseCenterX = (lm && lm.noseCenter) ? lm.noseCenter[0]*w : fx;
       const noseRad = fr * 0.24;
       const noseAmt = (st.noseSlim / 100) * 0.28;
 
-      const hairTop = [fx, fy - fr * 0.92];
-      const hairL = [fx - fr * 0.92, fy - fr * 0.35], hairR = [fx + fr * 0.92, fy - fr * 0.35];
+      const hairTop = (lm && lm.foreheadTop) ? [lm.foreheadTop[0]*w, lm.foreheadTop[1]*h - fr * 0.35] : [fx, fy - fr * 0.92];
+      const hairL = (lm && lm.templeLeft) ? [lm.templeLeft[0]*w - fr * 0.2, lm.templeLeft[1]*h] : [fx - fr * 0.92, fy - fr * 0.35];
+      const hairR = (lm && lm.templeRight) ? [lm.templeRight[0]*w + fr * 0.2, lm.templeRight[1]*h] : [fx + fr * 0.92, fy - fr * 0.35];
       const hairRad = fr * 0.85;
       const hairAmt = (st.hairVolume / 100) * 0.28;
 
-      const eyeL = [fx - fr * 0.36, fy - fr * 0.08], eyeR = [fx + fr * 0.36, fy - fr * 0.08];
+      const eyeL = (lm && lm.leftEyeCenter) ? [lm.leftEyeCenter[0]*w, lm.leftEyeCenter[1]*h] : [fx - fr * 0.36, fy - fr * 0.08];
+      const eyeR = (lm && lm.rightEyeCenter) ? [lm.rightEyeCenter[0]*w, lm.rightEyeCenter[1]*h] : [fx + fr * 0.36, fy - fr * 0.08];
       const eyeRad = fr * 0.28;
       const eyeAmt = (st.eyeBig / 100) * 0.24;
 
@@ -962,7 +975,7 @@
               const d2 = dx * dx + dy * dy;
               if (d2 < noseRad * noseRad) {
                 const k = Math.pow(1 - Math.sqrt(d2) / noseRad, 2) * noseAmt;
-                sx -= (fx - cx) * k;
+                sx -= (noseCenterX - cx) * k;
               }
             }
           }
@@ -1144,15 +1157,16 @@
       const fr = st.faceR * Math.min(w, h);
       const lm = st.landmarks;
 
-      // Má hồng (Blush)
+      // Má hồng (Blush) — uses exact real cheekbones when AI detected!
       if (st.blushAlpha > 0) {
         ctx.save();
         ctx.globalCompositeOperation = "multiply";
         ctx.globalAlpha = (st.blushAlpha / 100) * 0.45;
-        for (const dir of [-1, 1]) {
-          const bx = fx + dir * fr * 0.44;
-          const by = fy + fr * 0.16;
-          const br = fr * 0.28;
+        const cheeks = (lm && lm.leftCheek && lm.rightCheek)
+          ? [[lm.leftCheek[0]*w, lm.leftCheek[1]*h, -1], [lm.rightCheek[0]*w, lm.rightCheek[1]*h, 1]]
+          : [[fx - fr * 0.44, fy + fr * 0.16, -1], [fx + fr * 0.44, fy + fr * 0.16, 1]];
+        for (const [bx, by, dir] of cheeks) {
+          const br = fr * 0.26;
           const g = ctx.createRadialGradient(bx, by, 2, bx, by, br);
           g.addColorStop(0, st.blushColor);
           g.addColorStop(1, "rgba(255,255,255,0)");
@@ -1162,12 +1176,12 @@
         ctx.restore();
       }
 
-      // Son môi (Lipstick) — uses exact Vision polygon when on iPhone!
+      // Son môi (Lipstick) — exact 20-point lip contour + inner-mouth cutout (never paints teeth!)
       if (st.lipAlpha > 0) {
         ctx.save();
         ctx.globalCompositeOperation = "multiply";
         ctx.globalAlpha = (st.lipAlpha / 100) * 0.65;
-        ctx.filter = `blur(${Math.max(1.5, fr * 0.015)}px)`;
+        ctx.filter = `blur(${Math.max(1.2, fr * 0.012)}px)`;
         ctx.fillStyle = st.lipColor;
         ctx.beginPath();
         if (lm && lm.outerLips && lm.outerLips.length >= 4) {
@@ -1176,6 +1190,14 @@
             else ctx.lineTo(px * w, py * h);
           });
           ctx.closePath();
+          if (lm.innerLips && lm.innerLips.length >= 4) {
+            lm.innerLips.forEach(([px, py], idx) => {
+              if (idx === 0) ctx.moveTo(px * w, py * h);
+              else ctx.lineTo(px * w, py * h);
+            });
+            ctx.closePath();
+          }
+          ctx.fill("evenodd");
         } else {
           const lx = fx, ly = fy + fr * 0.54;
           const lw = fr * 0.24, lh = fr * 0.085;
@@ -1185,8 +1207,8 @@
           ctx.quadraticCurveTo(lx + lw * 0.5, ly + lh * 1.35, lx, ly + lh * 1.25);
           ctx.quadraticCurveTo(lx - lw * 0.5, ly + lh * 1.35, lx - lw, ly);
           ctx.closePath();
+          ctx.fill();
         }
-        ctx.fill();
         ctx.restore();
       }
 
@@ -1220,33 +1242,55 @@
         ctx.restore();
       }
 
-      // Lông mi (Eyelashes)
+      // Lông mi (Eyelashes) — follows exact real upper eyelid curve when AI detected!
       if (st.lashAlpha > 0) {
         ctx.save();
         ctx.globalAlpha = (st.lashAlpha / 100) * 0.85;
         ctx.strokeStyle = "#120d0c";
         ctx.lineCap = "round";
-        for (const dir of [-1, 1]) {
-          const ex = fx + dir * fr * 0.36;
-          const ey = fy - fr * 0.09;
-          const ew = fr * 0.15;
-          // Upper lash line
-          ctx.lineWidth = Math.max(2, fr * 0.018);
-          ctx.beginPath();
-          ctx.moveTo(ex - ew, ey + fr * 0.01);
-          ctx.quadraticCurveTo(ex, ey - fr * 0.07, ex + ew, ey + fr * 0.01);
-          ctx.stroke();
-          // Fine lashes fanning upward
-          ctx.lineWidth = Math.max(1, fr * 0.009);
-          for (let t = -3; t <= 3; t++) {
-            const bx = ex + (t / 3.4) * ew;
-            const by = ey - (1 - Math.abs(t) / 4.2) * fr * 0.045;
-            const angle = -Math.PI / 2 + (t * 0.18) + (dir * 0.12);
-            const len = fr * (0.045 + (dir * t > 0 ? 0.025 : 0));
+        ctx.lineJoin = "round";
+        if (lm && lm.leftUpperLid && lm.rightUpperLid) {
+          for (const [lid, dir] of [[lm.leftUpperLid, -1], [lm.rightUpperLid, 1]]) {
+            ctx.lineWidth = Math.max(2, fr * 0.018);
             ctx.beginPath();
-            ctx.moveTo(bx, by);
-            ctx.lineTo(bx + Math.cos(angle) * len, by + Math.sin(angle) * len);
+            lid.forEach(([px, py], idx) => {
+              if (idx === 0) ctx.moveTo(px * w, py * h);
+              else ctx.lineTo(px * w, py * h);
+            });
             ctx.stroke();
+            ctx.lineWidth = Math.max(1, fr * 0.009);
+            for (let i = 1; i < lid.length - 1; i++) {
+              const bx = lid[i][0] * w, by = lid[i][1] * h;
+              const t = (i / (lid.length - 1)) * 2 - 1;
+              const angle = -Math.PI / 2 + t * 0.35 * (-dir);
+              const len = fr * (0.042 + Math.abs(t) * 0.015);
+              ctx.beginPath();
+              ctx.moveTo(bx, by);
+              ctx.lineTo(bx + Math.cos(angle) * len, by + Math.sin(angle) * len);
+              ctx.stroke();
+            }
+          }
+        } else {
+          for (const dir of [-1, 1]) {
+            const ex = fx + dir * fr * 0.36;
+            const ey = fy - fr * 0.09;
+            const ew = fr * 0.15;
+            ctx.lineWidth = Math.max(2, fr * 0.018);
+            ctx.beginPath();
+            ctx.moveTo(ex - ew, ey + fr * 0.01);
+            ctx.quadraticCurveTo(ex, ey - fr * 0.07, ex + ew, ey + fr * 0.01);
+            ctx.stroke();
+            ctx.lineWidth = Math.max(1, fr * 0.009);
+            for (let t = -3; t <= 3; t++) {
+              const bx = ex + (t / 3.4) * ew;
+              const by = ey - (1 - Math.abs(t) / 4.2) * fr * 0.045;
+              const angle = -Math.PI / 2 + (t * 0.18) + (dir * 0.12);
+              const len = fr * (0.045 + (dir * t > 0 ? 0.025 : 0));
+              ctx.beginPath();
+              ctx.moveTo(bx, by);
+              ctx.lineTo(bx + Math.cos(angle) * len, by + Math.sin(angle) * len);
+              ctx.stroke();
+            }
           }
         }
         ctx.restore();
