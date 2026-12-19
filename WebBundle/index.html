@@ -191,22 +191,42 @@
     .subchip.modified .dot { opacity: 1; }
     .subchip-icon { font-size: 16px; line-height: 1; }
 
-    /* Presets Strip (kiểu VSCO / Xingtu) */
+    /* Presets Category Pills + Strip (kiểu Dazz Cam / VSCO / Xingtu) */
+    .preset-cats {
+      display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px;
+      scrollbar-width: none;
+    }
+    .preset-cats::-webkit-scrollbar { display: none; }
+    .cat-pill {
+      flex: 0 0 auto;
+      padding: 4px 10px; border-radius: 999px;
+      background: var(--surface-2); border: 1px solid transparent;
+      color: var(--muted); font-size: 11px; font-weight: 600; cursor: pointer;
+    }
+    .cat-pill.active {
+      background: var(--accent-soft); border-color: var(--accent); color: var(--accent);
+    }
     .presets-strip {
       display: flex; gap: 10px; overflow-x: auto; padding: 2px 0;
       scrollbar-width: none;
     }
     .presets-strip::-webkit-scrollbar { display: none; }
     .preset-card {
-      flex: 0 0 64px;
+      flex: 0 0 66px;
       display: flex; flex-direction: column; align-items: center; gap: 5px;
       cursor: pointer;
     }
     .preset-thumb {
-      width: 64px; height: 64px; border-radius: 12px;
+      width: 66px; height: 66px; border-radius: 12px;
       border: 2px solid transparent;
       overflow: hidden; background: #26262c;
       position: relative;
+    }
+    .preset-tag {
+      position: absolute; bottom: 3px; right: 3px;
+      background: rgba(0,0,0,0.72); color: #f5f5f7;
+      font-size: 8px; font-weight: 700; letter-spacing: 0.3px;
+      padding: 1px 4px; border-radius: 4px;
     }
     .preset-card.active .preset-thumb { border-color: var(--accent); }
     .preset-thumb canvas { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -357,16 +377,93 @@
       aspect: "free"
     };
 
+    const PRESET_CATS = [
+      { id: "all", label: "Tất cả" },
+      { id: "fuji", label: "Fujifilm" },
+      { id: "kodak", label: "Kodak" },
+      { id: "trend", label: "Máy ảnh Hot" },
+      { id: "bw", label: "Trắng Đen" }
+    ];
+
     const PRESETS = [
-      { id: "goc", name: "Ảnh gốc", vals: {} },
-      { id: "trongtreo", name: "Trong trẻo", vals: { exposure: 14, contrast: 12, highlights: -18, shadows: 22, vibrance: 18, temp: -6 } },
-      { id: "nhatban", name: "Nhật Bản", vals: { exposure: 16, contrast: -10, shadows: 26, temp: -14, tint: 6, fade: 18, saturation: -14 } },
-      { id: "kodak", name: "Film Kodak", vals: { exposure: 6, contrast: 14, temp: 18, tint: 5, vibrance: 12, grain: 24, fade: 12, vignette: 18 } },
-      { id: "nangchieu", name: "Nắng chiều", vals: { exposure: 10, contrast: 10, highlights: -15, temp: 28, saturation: 14, vignette: 20 } },
-      { id: "hongkong", name: "Hồng Kông", vals: { contrast: 22, temp: -10, tint: -18, saturation: 18, vignette: 30, grain: 20 } },
-      { id: "dienanh", name: "Điện ảnh", vals: { contrast: 18, highlights: -22, shadows: 14, temp: -8, saturation: -10, vignette: 26, fade: 8 } },
-      { id: "codien", name: "Cổ điển", vals: { exposure: -4, contrast: -8, temp: 22, saturation: -25, fade: 28, grain: 30, vignette: 28 } },
-      { id: "trangden", name: "Trắng Đen", vals: { contrast: 26, highlights: -10, shadows: 10, saturation: -100, grain: 18, vignette: 22 } }
+      { id: "goc", cat: "all", tag: "RAW", name: "Ảnh gốc", vals: {} },
+
+      // --- FUJIFILM FILM SIMULATIONS ---
+      { id: "fuji_cc", cat: "fuji", tag: "FUJI", name: "Classic Chrome", vals: {
+        contrast: 16, highlights: -14, shadows: -6, saturation: -18, vibrance: 6, temp: 4, fade: 8, grain: 10,
+        shadowTint: [-6, 4, 8], highlightTint: [8, 5, -4], rgbGain: [1.01, 1.0, 0.97]
+      }},
+      { id: "fuji_nc", cat: "fuji", tag: "FUJI", name: "Classic Neg", vals: {
+        contrast: 22, highlights: -10, shadows: -10, saturation: -8, temp: 6, tint: 4, fade: 6, grain: 14, vignette: 14,
+        shadowTint: [-12, 10, 12], highlightTint: [14, 6, -8], rgbGain: [1.04, 0.99, 0.96]
+      }},
+      { id: "fuji_provia", cat: "fuji", tag: "FUJI", name: "Provia Std", vals: {
+        exposure: 4, contrast: 8, highlights: -8, shadows: 10, vibrance: 14, temp: -2,
+        shadowTint: [-3, 2, 5], highlightTint: [4, 3, 0], rgbGain: [1.0, 1.02, 1.02]
+      }},
+      { id: "fuji_velvia", cat: "fuji", tag: "FUJI", name: "Velvia 50", vals: {
+        contrast: 20, highlights: -12, shadows: -8, saturation: 28, vibrance: 22, tint: 6, clarity: 16, vignette: 12,
+        shadowTint: [-4, 0, 10], highlightTint: [8, 2, 6], rgbGain: [1.03, 1.04, 1.04]
+      }},
+      { id: "fuji_proneghi", cat: "fuji", tag: "FUJI", name: "Pro Neg Hi", vals: {
+        exposure: 8, contrast: 10, highlights: -16, shadows: 14, saturation: -12, temp: 6, fade: 10,
+        shadowTint: [-4, 2, 4], highlightTint: [10, 6, 2], rgbGain: [1.02, 1.0, 0.98]
+      }},
+
+      // --- KODAK FILM STOCKS ---
+      { id: "kodak_portra400", cat: "kodak", tag: "KODAK", name: "Portra 400", vals: {
+        exposure: 10, contrast: 4, highlights: -18, shadows: 18, temp: 14, tint: 4, saturation: -6, vibrance: 10, fade: 12, grain: 14,
+        shadowTint: [2, 6, 4], highlightTint: [16, 10, -4], rgbGain: [1.04, 1.01, 0.95]
+      }},
+      { id: "kodak_gold200", cat: "kodak", tag: "KODAK", name: "Gold 200", vals: {
+        exposure: 6, contrast: 12, highlights: -10, shadows: 8, temp: 24, tint: 2, saturation: 10, fade: 10, grain: 20, vignette: 14,
+        shadowTint: [6, 8, -4], highlightTint: [20, 14, -10], rgbGain: [1.06, 1.02, 0.91]
+      }},
+      { id: "kodak_colorplus", cat: "kodak", tag: "KODAK", name: "ColorPlus", vals: {
+        exposure: 4, contrast: 8, temp: 20, saturation: -8, fade: 18, grain: 22, vignette: 16,
+        shadowTint: [8, 6, -6], highlightTint: [18, 12, -12], rgbGain: [1.05, 1.01, 0.90]
+      }},
+      { id: "kodak_ektar100", cat: "kodak", tag: "KODAK", name: "Ektar 100", vals: {
+        contrast: 22, highlights: -12, shadows: -6, temp: 8, saturation: 24, vibrance: 18, clarity: 14, grain: 8,
+        shadowTint: [-8, 0, 10], highlightTint: [14, 4, -4], rgbGain: [1.07, 1.0, 1.02]
+      }},
+
+      // --- TRENDING DIGITAL & CINEMA CAMERAS ---
+      { id: "ricoh_gr", cat: "trend", tag: "RICOH", name: "GR Positive", vals: {
+        contrast: 26, highlights: -14, shadows: -12, temp: 10, saturation: 8, clarity: 22, grain: 12, vignette: 24,
+        shadowTint: [-10, 2, 10], highlightTint: [14, 8, -6], rgbGain: [1.04, 1.01, 0.96]
+      }},
+      { id: "leica_m", cat: "trend", tag: "LEICA", name: "Leica M", vals: {
+        contrast: 20, highlights: -16, shadows: -8, temp: 6, saturation: -4, clarity: 24, vignette: 22,
+        shadowTint: [-6, -2, 6], highlightTint: [10, 6, -2], rgbGain: [1.03, 1.0, 0.97]
+      }},
+      { id: "cinestill_800t", cat: "trend", tag: "800T", name: "CineStill 800T", vals: {
+        contrast: 18, highlights: 6, shadows: 8, temp: -18, tint: -8, saturation: 14, grain: 22, vignette: 20,
+        shadowTint: [-18, 14, 22], highlightTint: [22, 8, -10], rgbGain: [0.98, 1.03, 1.08]
+      }},
+      { id: "ccd_2008", cat: "trend", tag: "CCD", name: "Sony CCD", vals: {
+        exposure: 12, contrast: 14, highlights: 12, shadows: 14, temp: -14, tint: -6, saturation: 6, fade: 8, grain: 12,
+        shadowTint: [-12, 8, 16], highlightTint: [4, 8, 12], rgbGain: [0.96, 1.02, 1.07]
+      }},
+      { id: "canon_g7x", cat: "trend", tag: "G7X", name: "Canon G7X", vals: {
+        exposure: 16, contrast: 6, highlights: -14, shadows: 22, temp: 6, tint: 14, vibrance: 16, fade: 6,
+        shadowTint: [4, 2, 8], highlightTint: [14, 8, 10], rgbGain: [1.04, 1.0, 1.02]
+      }},
+      { id: "nhat_ban", cat: "trend", tag: "JP", name: "Nắng Nhật", vals: {
+        exposure: 18, contrast: -8, highlights: -16, shadows: 26, temp: -12, tint: 4, saturation: -14, fade: 16,
+        shadowTint: [-8, 8, 14], highlightTint: [10, 10, 4], rgbGain: [0.98, 1.02, 1.04]
+      }},
+
+      // --- CLASSIC MONOCHROME FILM ---
+      { id: "fuji_acros", cat: "bw", tag: "FUJI", name: "Fuji Acros", vals: {
+        contrast: 28, highlights: -8, shadows: -6, saturation: -100, clarity: 22, grain: 12, vignette: 16
+      }},
+      { id: "kodak_trix", cat: "bw", tag: "KODAK", name: "Tri-X 400", vals: {
+        contrast: 36, highlights: 6, shadows: -14, saturation: -100, clarity: 18, grain: 30, vignette: 24, fade: 6
+      }},
+      { id: "ilford_hp5", cat: "bw", tag: "ILFORD", name: "Ilford HP5", vals: {
+        exposure: 6, contrast: 16, highlights: -12, shadows: 16, saturation: -100, fade: 18, grain: 26, vignette: 14
+      }}
     ];
 
     const TOOL_GROUPS = {
@@ -403,6 +500,7 @@
     let history = [JSON.stringify(state)];
     let historyIdx = 0;
     let activeTab = "presets";
+    let activePresetCat = "all";
     let activeTool = { light: "exposure", color: "temp", effects: "clarity" };
     let comparing = false;
     let sourceImg = null;
@@ -570,6 +668,12 @@
       for (const key of keys) {
         out[key] = (st[key] || 0) + ((p.vals[key] || 0) * k);
       }
+      const stTint = p.vals.shadowTint || [0, 0, 0];
+      const hiTint = p.vals.highlightTint || [0, 0, 0];
+      const gain = p.vals.rgbGain || [1, 1, 1];
+      out.shadowTint = [stTint[0] * k, stTint[1] * k, stTint[2] * k];
+      out.highlightTint = [hiTint[0] * k, hiTint[1] * k, hiTint[2] * k];
+      out.rgbGain = [1 + (gain[0] - 1) * k, 1 + (gain[1] - 1) * k, 1 + (gain[2] - 1) * k];
       return out;
     }
 
@@ -592,6 +696,11 @@
       const vigAmt = (params.vignette / 100) * 0.78;
       const cx = w * 0.5, cy = h * 0.5;
       const maxR2 = cx * cx + cy * cy;
+      const [sR, sG, sB] = params.shadowTint || [0, 0, 0];
+      const [hR, hG, hB] = params.highlightTint || [0, 0, 0];
+      const [gR, gG, gB] = params.rgbGain || [1, 1, 1];
+      const hasSplit = sR || sG || sB || hR || hG || hB;
+      const hasGain = gR !== 1 || gG !== 1 || gB !== 1;
 
       let seed = 1337;
       for (let i = 0, p = 0; i < src.length; i += 4, p++) {
@@ -599,8 +708,12 @@
         let g = src[i + 1] * expMult;
         let b = src[i + 2] * expMult;
 
+        if (hasGain) {
+          r *= gR; g *= gG; b *= gB;
+        }
+
         // Highlights / Shadows
-        const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+        const lum = Math.max(0, Math.min(1, (0.299 * r + 0.587 * g + 0.114 * b) / 255));
         if (hiAmt !== 0 && lum > 0.5) {
           const factor = 1 + hiAmt * (lum - 0.5) * 0.9;
           r *= factor; g *= factor; b *= factor;
@@ -608,6 +721,15 @@
         if (shAmt !== 0 && lum < 0.5) {
           const boost = shAmt * (0.5 - lum) * 95;
           r += boost; g += boost; b += boost;
+        }
+
+        // Film split-toning (Shadow & Highlight color cast)
+        if (hasSplit) {
+          const shW = (1 - lum) * (1 - lum);
+          const hiW = lum * lum;
+          r += sR * shW + hR * hiW;
+          g += sG * shW + hG * hiW;
+          b += sB * shW + hB * hiW;
         }
 
         // Contrast + Clarity punch
@@ -706,25 +828,37 @@
     function renderPanel() {
       if (activeTab === "presets") {
         const curPreset = PRESETS.find(p => p.id === state.preset) || PRESETS[0];
+        const visiblePresets = activePresetCat === "all"
+          ? PRESETS
+          : PRESETS.filter(p => p.id === "goc" || p.cat === activePresetCat);
         panel.innerHTML = `
           ${state.preset !== "goc" ? `
           <div>
             <div class="slider-header">
-              <span class="slider-title">Cường độ: ${curPreset.name}</span>
+              <span class="slider-title">${curPreset.name} (${curPreset.tag})</span>
               <span class="slider-val" id="presetVal">${state.presetStrength}%</span>
             </div>
             <input type="range" class="ios-slider" id="presetSlider" min="0" max="100" value="${state.presetStrength}">
           </div>` : ""}
+          <div class="preset-cats">
+            ${PRESET_CATS.map(c => `<button class="cat-pill ${activePresetCat === c.id ? "active" : ""}" data-cat="${c.id}">${c.label}</button>`).join("")}
+          </div>
           <div class="presets-strip">
-            ${PRESETS.map(p => `
+            ${visiblePresets.map(p => `
               <div class="preset-card ${state.preset === p.id ? "active" : ""}" data-preset="${p.id}">
-                <div class="preset-thumb"><canvas width="72" height="72" data-preset="${p.id}"></canvas></div>
+                <div class="preset-thumb">
+                  <canvas width="72" height="72" data-preset="${p.id}"></canvas>
+                  ${p.id !== "goc" ? `<span class="preset-tag">${p.tag}</span>` : ""}
+                </div>
                 <span class="preset-name">${p.name}</span>
               </div>
             `).join("")}
           </div>
         `;
         renderPresetThumbs();
+        panel.querySelectorAll(".cat-pill").forEach(btn => {
+          btn.onclick = () => { activePresetCat = btn.dataset.cat; renderPanel(); };
+        });
         panel.querySelectorAll(".preset-card").forEach(el => {
           el.onclick = () => {
             state.preset = el.dataset.preset;
