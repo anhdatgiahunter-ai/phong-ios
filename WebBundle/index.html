@@ -4,65 +4,905 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>Phong</title>
-  <meta name="theme-color" content="#1c1c1c">
+  <meta name="theme-color" content="#0b0b0d">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Phong">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" href="./icon-256.png">
-  <link rel="icon" type="image/png" href="./icon-256.png">
   <style>
-    :root { color-scheme: dark; }
+    :root {
+      --bg: #0b0b0d;
+      --surface: #16161a;
+      --surface-2: #222228;
+      --border: rgba(255,255,255,0.08);
+      --text: #f5f5f7;
+      --muted: #8e8e93;
+      --accent: #f5a623;
+      --accent-soft: rgba(245,166,35,0.16);
+      --blue: #0a84ff;
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+      --safe-left: env(safe-area-inset-left, 0px);
+      --safe-right: env(safe-area-inset-right, 0px);
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body {
       margin: 0; padding: 0; width: 100%; height: 100%;
-      overflow: hidden; background: #1c1c1c;
-      overscroll-behavior: none;
-      -webkit-user-select: none; user-select: none;
+      background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+      overflow: hidden; user-select: none; -webkit-user-select: none;
+      touch-action: manipulation;
+    }
+    .app {
+      position: fixed;
+      inset: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+      display: flex; flex-direction: column;
+      background: var(--bg);
+    }
+
+    /* TOP BAR — kiểu Lightroom Mobile / Apple Photos */
+    .topbar {
+      flex: 0 0 48px;
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 12px;
+      background: rgba(11,11,13,0.92);
+      border-bottom: 1px solid var(--border);
+      z-index: 5;
+    }
+    .top-group { display: flex; align-items: center; gap: 6px; }
+    .brand {
+      font-size: 16px; font-weight: 700; letter-spacing: 0.2px;
+      display: flex; align-items: center; gap: 6px;
+    }
+    .brand-dot {
+      width: 8px; height: 8px; border-radius: 50%; background: var(--accent);
+      box-shadow: 0 0 10px var(--accent);
+    }
+    .icon-btn {
+      width: 34px; height: 34px; border-radius: 10px;
+      border: none; background: transparent; color: var(--text);
+      display: inline-flex; align-items: center; justify-content: center;
+      cursor: pointer; font-size: 16px; transition: background 0.15s, opacity 0.15s;
+    }
+    .icon-btn:active { background: var(--surface-2); transform: scale(0.95); }
+    .icon-btn:disabled { opacity: 0.3; pointer-events: none; }
+    .pill-btn {
+      height: 32px; padding: 0 13px; border-radius: 999px;
+      border: none; font-size: 13px; font-weight: 600; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 5px;
+      transition: transform 0.12s, opacity 0.15s;
+    }
+    .pill-btn:active { transform: scale(0.96); }
+    .pill-import { background: var(--surface-2); color: var(--text); }
+    .pill-export { background: var(--accent); color: #111; }
+
+    /* PHOTO STAGE — chiếm phần lớn màn hình */
+    .stage {
+      flex: 1 1 auto; min-height: 0;
+      position: relative;
+      display: flex; align-items: center; justify-content: center;
+      padding: 10px 12px;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 45%, #17171c 0%, #0b0b0d 80%);
+    }
+    canvas#preview {
+      max-width: 100%; max-height: 100%;
+      border-radius: 10px;
+      box-shadow: 0 14px 40px rgba(0,0,0,0.65);
+      display: block;
       touch-action: none;
     }
-    canvas#lightcraft_canvas {
-      position: fixed;
-      top: env(safe-area-inset-top, 0px);
-      right: env(safe-area-inset-right, 0px);
-      bottom: env(safe-area-inset-bottom, 0px);
-      left: env(safe-area-inset-left, 0px);
-      width: calc(100% - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
-      height: calc(100% - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
-      display: block;
+    .stage-badge {
+      position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+      background: rgba(0,0,0,0.68); backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      color: #fff; font-size: 12px; font-weight: 600;
+      padding: 5px 12px; border-radius: 999px;
+      border: 1px solid rgba(255,255,255,0.14);
+      opacity: 0; pointer-events: none; transition: opacity 0.18s;
     }
-    #lightcraft_loading {
-      position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-      color: #b8b8b8; font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; pointer-events: none;
+    .stage-badge.show { opacity: 1; }
+    .compare-fab {
+      position: absolute; right: 14px; bottom: 12px;
+      height: 32px; padding: 0 11px; border-radius: 999px;
+      background: rgba(22,22,26,0.78); backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(255,255,255,0.14);
+      color: var(--text); font-size: 12px; font-weight: 500;
+      display: inline-flex; align-items: center; gap: 5px; cursor: pointer;
     }
-    #lightcraft_status { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; overflow: hidden; }
+    .compare-fab:active { background: var(--accent); color: #111; }
+    .auto-fab {
+      position: absolute; left: 14px; bottom: 12px;
+      height: 32px; padding: 0 11px; border-radius: 999px;
+      background: rgba(22,22,26,0.78); backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(245,166,35,0.4);
+      color: var(--accent); font-size: 12px; font-weight: 600;
+      display: inline-flex; align-items: center; gap: 4px; cursor: pointer;
+    }
+    .auto-fab:active { background: var(--accent); color: #111; }
+
+    /* BOTTOM CONTROL PANEL — kiểu Xingtu / Lightroom Mobile */
+    .panel {
+      flex: 0 0 auto;
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      padding: 10px 14px 8px;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+
+    /* Slider Area */
+    .slider-header {
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 12px;
+    }
+    .slider-title { font-weight: 600; color: var(--text); }
+    .slider-val {
+      font-variant-numeric: tabular-nums;
+      color: var(--accent); font-weight: 700; min-width: 38px; text-align: right;
+    }
+    .reset-link {
+      background: none; border: none; color: var(--muted); font-size: 12px;
+      cursor: pointer; padding: 2px 6px; border-radius: 6px;
+    }
+    .reset-link:active { color: var(--text); background: var(--surface-2); }
+
+    input[type="range"].ios-slider {
+      -webkit-appearance: none; appearance: none;
+      width: 100%; height: 28px; background: transparent; margin: 0;
+    }
+    input[type="range"].ios-slider::-webkit-slider-runnable-track {
+      height: 4px; border-radius: 999px; background: #34343d;
+    }
+    input[type="range"].ios-slider::-webkit-slider-thumb {
+      -webkit-appearance: none; appearance: none;
+      width: 22px; height: 22px; border-radius: 50%;
+      background: #fff; margin-top: -9px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.55);
+      border: 2px solid var(--accent);
+    }
+
+    /* Sub-tool horizontal chips (Ánh sáng / Màu / Hiệu ứng) */
+    .subtools {
+      display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px;
+      scrollbar-width: none;
+    }
+    .subtools::-webkit-scrollbar { display: none; }
+    .subchip {
+      flex: 0 0 auto;
+      min-width: 68px;
+      padding: 7px 10px; border-radius: 12px;
+      background: var(--surface-2); border: 1px solid transparent;
+      color: #c7c7cc; font-size: 11px; font-weight: 500;
+      display: flex; flex-direction: column; align-items: center; gap: 3px;
+      cursor: pointer; position: relative;
+    }
+    .subchip.active {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: var(--accent); font-weight: 600;
+    }
+    .subchip .dot {
+      width: 4px; height: 4px; border-radius: 50%; background: var(--accent);
+      opacity: 0;
+    }
+    .subchip.modified .dot { opacity: 1; }
+    .subchip-icon { font-size: 16px; line-height: 1; }
+
+    /* Presets Strip (kiểu VSCO / Xingtu) */
+    .presets-strip {
+      display: flex; gap: 10px; overflow-x: auto; padding: 2px 0;
+      scrollbar-width: none;
+    }
+    .presets-strip::-webkit-scrollbar { display: none; }
+    .preset-card {
+      flex: 0 0 64px;
+      display: flex; flex-direction: column; align-items: center; gap: 5px;
+      cursor: pointer;
+    }
+    .preset-thumb {
+      width: 64px; height: 64px; border-radius: 12px;
+      border: 2px solid transparent;
+      overflow: hidden; background: #26262c;
+      position: relative;
+    }
+    .preset-card.active .preset-thumb { border-color: var(--accent); }
+    .preset-thumb canvas { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .preset-name {
+      font-size: 11px; color: #c7c7cc; text-align: center;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: 66px;
+    }
+    .preset-card.active .preset-name { color: var(--accent); font-weight: 600; }
+
+    /* Crop & Rotate Bar */
+    .crop-row {
+      display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none;
+    }
+    .crop-row::-webkit-scrollbar { display: none; }
+    .crop-btn {
+      flex: 0 0 auto;
+      padding: 8px 13px; border-radius: 10px;
+      background: var(--surface-2); border: 1px solid transparent;
+      color: var(--text); font-size: 12px; font-weight: 500; cursor: pointer;
+    }
+    .crop-btn.active {
+      background: var(--accent-soft); border-color: var(--accent); color: var(--accent);
+    }
+
+    /* Sample Photos Strip */
+    .photos-strip {
+      display: flex; gap: 10px; overflow-x: auto; scrollbar-width: none;
+    }
+    .photos-strip::-webkit-scrollbar { display: none; }
+    .photo-item {
+      flex: 0 0 68px; height: 68px; border-radius: 12px;
+      border: 2px solid transparent; overflow: hidden; cursor: pointer;
+      background: var(--surface-2); display: flex; align-items: center; justify-content: center;
+    }
+    .photo-item.active { border-color: var(--accent); }
+    .photo-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+    /* BOTTOM TAB BAR — chuẩn iOS */
+    .tabbar {
+      flex: 0 0 58px;
+      display: grid; grid-template-columns: repeat(6, 1fr);
+      background: #111114;
+      border-top: 1px solid var(--border);
+      padding: 4px 4px 2px;
+    }
+    .tab-btn {
+      background: none; border: none; color: var(--muted);
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 3px; cursor: pointer; font-size: 10px; font-weight: 500;
+      border-radius: 10px;
+    }
+    .tab-btn svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .tab-btn.active { color: var(--accent); font-weight: 600; }
+
+    /* Toast */
+    .toast {
+      position: fixed; left: 50%; bottom: 195px; transform: translateX(-50%) translateY(8px);
+      background: rgba(30,30,36,0.94); color: #fff;
+      padding: 8px 16px; border-radius: 999px; font-size: 13px; font-weight: 500;
+      border: 1px solid rgba(255,255,255,0.12);
+      opacity: 0; pointer-events: none; transition: opacity 0.2s, transform 0.2s;
+      z-index: 30; white-space: nowrap;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    input#fileInput { display: none; }
   </style>
 </head>
 <body>
-  <canvas id="lightcraft_canvas"></canvas>
-  <div id="lightcraft_loading">Đang tải Phong…</div>
-  <div id="lightcraft_status" aria-live="polite"></div>
-  <script type="module">
-    import init, { start, command } from "./lightcraft_web.js";
-    async function loadWasmModule() {
-      try {
-        return await WebAssembly.compileStreaming(fetch("./lightcraft_web_bg.wasm"));
-      } catch (_) {
-        const resp = await fetch("./lightcraft_web_bg.wasm");
-        const bytes = await resp.arrayBuffer();
-        return await WebAssembly.compile(bytes);
+  <div class="app">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="top-group">
+        <button class="pill-btn pill-import" id="btnImport" title="Mở ảnh từ máy">＋ Ảnh</button>
+        <button class="icon-btn" id="btnUndo" title="Hoàn tác" disabled>↩</button>
+        <button class="icon-btn" id="btnRedo" title="Làm lại" disabled>↪</button>
+      </div>
+      <div class="brand"><span class="brand-dot"></span>Phong</div>
+      <div class="top-group">
+        <button class="icon-btn" id="btnResetAll" title="Đặt lại tất cả">↺</button>
+        <button class="pill-btn pill-export" id="btnExport">Lưu ảnh</button>
+      </div>
+    </header>
+
+    <!-- Main Photo Preview -->
+    <main class="stage" id="stage">
+      <canvas id="preview"></canvas>
+      <div class="stage-badge" id="badge">Ảnh gốc</div>
+      <button class="auto-fab" id="btnAuto">✨ Tự động</button>
+      <button class="compare-fab" id="btnCompare">👁 Giữ xem gốc</button>
+    </main>
+
+    <!-- Contextual Bottom Control Panel -->
+    <section class="panel" id="panel"></section>
+
+    <!-- iOS Bottom Tab Bar -->
+    <nav class="tabbar" id="tabbar">
+      <button class="tab-btn active" data-tab="presets">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18"/><path d="M12 3v18"/></svg>
+        <span>Bộ lọc</span>
+      </button>
+      <button class="tab-btn" data-tab="light">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/></svg>
+        <span>Ánh sáng</span>
+      </button>
+      <button class="tab-btn" data-tab="color">
+        <svg viewBox="0 0 24 24"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
+        <span>Màu sắc</span>
+      </button>
+      <button class="tab-btn" data-tab="effects">
+        <svg viewBox="0 0 24 24"><path d="M12 3l1.9 5.8H20l-4.9 3.6 1.9 5.8L12 14.6 7 18.2l1.9-5.8L4 8.8h6.1z"/></svg>
+        <span>Hiệu ứng</span>
+      </button>
+      <button class="tab-btn" data-tab="crop">
+        <svg viewBox="0 0 24 24"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/></svg>
+        <span>Cắt xoay</span>
+      </button>
+      <button class="tab-btn" data-tab="photos">
+        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+        <span>Thư viện</span>
+      </button>
+    </nav>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <input type="file" id="fileInput" accept="image/*">
+
+  <script>
+    // --- Default Edit State ---
+    const DEFAULT_STATE = {
+      preset: "goc",
+      presetStrength: 100,
+      exposure: 0,
+      contrast: 0,
+      highlights: 0,
+      shadows: 0,
+      temp: 0,
+      tint: 0,
+      vibrance: 0,
+      saturation: 0,
+      clarity: 0,
+      vignette: 0,
+      grain: 0,
+      fade: 0,
+      rotate: 0,
+      flipH: false,
+      flipV: false,
+      aspect: "free"
+    };
+
+    const PRESETS = [
+      { id: "goc", name: "Ảnh gốc", vals: {} },
+      { id: "trongtreo", name: "Trong trẻo", vals: { exposure: 14, contrast: 12, highlights: -18, shadows: 22, vibrance: 18, temp: -6 } },
+      { id: "nhatban", name: "Nhật Bản", vals: { exposure: 16, contrast: -10, shadows: 26, temp: -14, tint: 6, fade: 18, saturation: -14 } },
+      { id: "kodak", name: "Film Kodak", vals: { exposure: 6, contrast: 14, temp: 18, tint: 5, vibrance: 12, grain: 24, fade: 12, vignette: 18 } },
+      { id: "nangchieu", name: "Nắng chiều", vals: { exposure: 10, contrast: 10, highlights: -15, temp: 28, saturation: 14, vignette: 20 } },
+      { id: "hongkong", name: "Hồng Kông", vals: { contrast: 22, temp: -10, tint: -18, saturation: 18, vignette: 30, grain: 20 } },
+      { id: "dienanh", name: "Điện ảnh", vals: { contrast: 18, highlights: -22, shadows: 14, temp: -8, saturation: -10, vignette: 26, fade: 8 } },
+      { id: "codien", name: "Cổ điển", vals: { exposure: -4, contrast: -8, temp: 22, saturation: -25, fade: 28, grain: 30, vignette: 28 } },
+      { id: "trangden", name: "Trắng Đen", vals: { contrast: 26, highlights: -10, shadows: 10, saturation: -100, grain: 18, vignette: 22 } }
+    ];
+
+    const TOOL_GROUPS = {
+      light: [
+        { key: "exposure", label: "Phơi sáng", icon: "☀", min: -100, max: 100 },
+        { key: "contrast", label: "Tương phản", icon: "◐", min: -100, max: 100 },
+        { key: "highlights", label: "Vùng sáng", icon: "✺", min: -100, max: 100 },
+        { key: "shadows", label: "Vùng tối", icon: "☾", min: -100, max: 100 }
+      ],
+      color: [
+        { key: "temp", label: "Nhiệt độ", icon: "🌡", min: -100, max: 100 },
+        { key: "tint", label: "Sắc thái", icon: "🎨", min: -100, max: 100 },
+        { key: "vibrance", label: "Độ tươi", icon: "✦", min: -100, max: 100 },
+        { key: "saturation", label: "Bão hòa", icon: "💧", min: -100, max: 100 }
+      ],
+      effects: [
+        { key: "clarity", label: "Độ nét", icon: "◈", min: 0, max: 100 },
+        { key: "vignette", label: "Tối góc", icon: "◎", min: 0, max: 100 },
+        { key: "grain", label: "Hạt phim", icon: "░", min: 0, max: 100 },
+        { key: "fade", label: "Phim mờ", icon: "☁", min: 0, max: 100 }
+      ]
+    };
+
+    const ASPECTS = [
+      { id: "free", label: "Gốc" },
+      { id: "1:1", label: "1:1" },
+      { id: "4:5", label: "4:5" },
+      { id: "3:4", label: "3:4" },
+      { id: "9:16", label: "9:16" },
+      { id: "16:9", label: "16:9" }
+    ];
+
+    let state = { ...DEFAULT_STATE };
+    let history = [JSON.stringify(state)];
+    let historyIdx = 0;
+    let activeTab = "presets";
+    let activeTool = { light: "exposure", color: "temp", effects: "clarity" };
+    let comparing = false;
+    let sourceImg = null;
+    let workCanvas = document.createElement("canvas");
+    let workCtx = workCanvas.getContext("2d", { willReadFrequently: true });
+    let baseImageData = null;
+    let samplePhotos = [];
+    let activePhotoIdx = 0;
+
+    const preview = document.getElementById("preview");
+    const pctx = preview.getContext("2d", { willReadFrequently: true });
+    const panel = document.getElementById("panel");
+    const badge = document.getElementById("badge");
+    const toastEl = document.getElementById("toast");
+
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.add("show");
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => toastEl.classList.remove("show"), 1800);
+    }
+
+    function pushHistory() {
+      const snap = JSON.stringify(state);
+      if (history[historyIdx] === snap) return;
+      history = history.slice(0, historyIdx + 1);
+      history.push(snap);
+      if (history.length > 40) history.shift();
+      historyIdx = history.length - 1;
+      updateUndoRedo();
+    }
+
+    function updateUndoRedo() {
+      document.getElementById("btnUndo").disabled = historyIdx <= 0;
+      document.getElementById("btnRedo").disabled = historyIdx >= history.length - 1;
+    }
+
+    // Generate 4 artistic offline sample photos (so demo looks gorgeous instantly with zero internet!)
+    function generateSamplePhotos() {
+      const specs = [
+        { name: "Hoàng hôn núi", draw: (c, w, h) => {
+          const g = c.createLinearGradient(0, 0, 0, h);
+          g.addColorStop(0, "#1d2b53"); g.addColorStop(0.45, "#7e3b68"); g.addColorStop(0.72, "#f08a5d"); g.addColorStop(1, "#f9d56e");
+          c.fillStyle = g; c.fillRect(0, 0, w, h);
+          c.fillStyle = "rgba(255,240,190,0.9)"; c.beginPath(); c.arc(w*0.52, h*0.58, w*0.11, 0, Math.PI*2); c.fill();
+          const drawMtn = (y, amp, col) => {
+            c.fillStyle = col; c.beginPath(); c.moveTo(0, h);
+            for (let x = 0; x <= w; x += 20) {
+              const py = y - Math.sin(x*0.008 + y)*amp - Math.cos(x*0.019)*amp*0.45;
+              c.lineTo(x, py);
+            }
+            c.lineTo(w, h); c.closePath(); c.fill();
+          };
+          drawMtn(h*0.68, 55, "#4a2c4f");
+          drawMtn(h*0.77, 45, "#2b1d38");
+          drawMtn(h*0.86, 30, "#141021");
+        }},
+        { name: "Biển xanh", draw: (c, w, h) => {
+          const g = c.createLinearGradient(0, 0, 0, h);
+          g.addColorStop(0, "#4facfe"); g.addColorStop(0.5, "#8fd3f4"); g.addColorStop(0.51, "#006994"); g.addColorStop(1, "#00334e");
+          c.fillStyle = g; c.fillRect(0, 0, w, h);
+          c.fillStyle = "rgba(255,255,255,0.85)";
+          [[0.22,0.22,55],[0.3,0.2,40],[0.75,0.28,60],[0.82,0.26,42]].forEach(([x,y,r])=>{ c.beginPath(); c.arc(w*x,h*y,r,0,Math.PI*2); c.fill(); });
+          for (let i = 0; i < 18; i++) {
+            c.fillStyle = "rgba(255,255,255,0.16)";
+            c.fillRect(w*(0.1 + (i*0.17)%0.7), h*(0.56 + i*0.024), 70 + (i*23)%90, 4);
+          }
+        }},
+        { name: "Phố đêm Neon", draw: (c, w, h) => {
+          const g = c.createLinearGradient(0, 0, w, h);
+          g.addColorStop(0, "#0d0c1d"); g.addColorStop(0.5, "#1f1135"); g.addColorStop(1, "#0b2239");
+          c.fillStyle = g; c.fillRect(0, 0, w, h);
+          const lights = [[0.25,0.3,120,"rgba(255,46,147,0.45)"],[0.75,0.38,140,"rgba(0,229,255,0.42)"],[0.5,0.75,150,"rgba(255,180,0,0.35)"]];
+          lights.forEach(([x,y,r,col]) => {
+            const rg = c.createRadialGradient(w*x,h*y,5,w*x,h*y,r);
+            rg.addColorStop(0, col); rg.addColorStop(1, "transparent");
+            c.fillStyle = rg; c.fillRect(0,0,w,h);
+          });
+          c.fillStyle = "#090a12";
+          for (let i = 0; i < 8; i++) {
+            const bw = w/8; const bh = h*(0.35 + ((i*37)%30)/100);
+            c.fillRect(i*bw, h-bh, bw-4, bh);
+            c.fillStyle = i%2 ? "#ff2e93" : "#00e5ff";
+            for (let wy = h-bh+20; wy < h-30; wy += 28) {
+              c.fillRect(i*bw+12, wy, bw-28, 10);
+            }
+            c.fillStyle = "#090a12";
+          }
+        }},
+        { name: "Rừng sương", draw: (c, w, h) => {
+          const g = c.createLinearGradient(0, 0, 0, h);
+          g.addColorStop(0, "#cfd9df"); g.addColorStop(0.55, "#8da49f"); g.addColorStop(1, "#1e3a34");
+          c.fillStyle = g; c.fillRect(0, 0, w, h);
+          for (let layer = 0; layer < 4; layer++) {
+            c.fillStyle = ["#52796f","#354f52","#2f3e46","#132a13"][layer];
+            for (let i = 0; i < 14; i++) {
+              const x = (i / 13) * w + (layer * 17 % 30) - 15;
+              const topY = h * (0.34 + layer * 0.13) + ((i * 29) % 45);
+              c.beginPath(); c.moveTo(x, topY); c.lineTo(x - 36, h); c.lineTo(x + 36, h); c.closePath(); c.fill();
+            }
+          }
+        }}
+      ];
+      return specs.map(sp => {
+        const cv = document.createElement("canvas");
+        cv.width = 720; cv.height = 900;
+        sp.draw(cv.getContext("2d"), 720, 900);
+        return { name: sp.name, url: cv.toDataURL("image/jpeg", 0.92) };
+      });
+    }
+
+    function loadImageURL(url) {
+      const img = new Image();
+      img.onload = () => {
+        sourceImg = img;
+        prepareBaseBitmap();
+        render();
+        if (activeTab === "presets") renderPanel();
+      };
+      img.src = url;
+    }
+
+    function prepareBaseBitmap() {
+      if (!sourceImg) return;
+      const maxDim = 960;
+      const rot90 = (state.rotate % 180) !== 0;
+      let sw = sourceImg.naturalWidth || sourceImg.width;
+      let sh = sourceImg.naturalHeight || sourceImg.height;
+      let rw = rot90 ? sh : sw;
+      let rh = rot90 ? sw : sh;
+
+      // Apply aspect crop
+      let cw = rw, ch = rh;
+      if (state.aspect !== "free") {
+        const [aw, ah] = state.aspect.split(":").map(Number);
+        const target = aw / ah;
+        if (rw / rh > target) { cw = Math.round(rh * target); ch = rh; }
+        else { cw = rw; ch = Math.round(rw / target); }
+      }
+      const scale = Math.min(1, maxDim / Math.max(cw, ch));
+      const dw = Math.max(1, Math.round(cw * scale));
+      const dh = Math.max(1, Math.round(ch * scale));
+
+      workCanvas.width = dw;
+      workCanvas.height = dh;
+      workCtx.save();
+      workCtx.clearRect(0, 0, dw, dh);
+      workCtx.translate(dw / 2, dh / 2);
+      workCtx.scale(state.flipH ? -1 : 1, state.flipV ? -1 : 1);
+      workCtx.rotate((state.rotate * Math.PI) / 180);
+      const drawW = sw * scale;
+      const drawH = sh * scale;
+      workCtx.drawImage(sourceImg, -drawW / 2, -drawH / 2, drawW, drawH);
+      workCtx.restore();
+      baseImageData = workCtx.getImageData(0, 0, dw, dh);
+      preview.width = dw;
+      preview.height = dh;
+    }
+
+    function getEffectiveParams(st) {
+      const p = PRESETS.find(x => x.id === st.preset) || PRESETS[0];
+      const k = (st.presetStrength ?? 100) / 100;
+      const keys = ["exposure","contrast","highlights","shadows","temp","tint","vibrance","saturation","clarity","vignette","grain","fade"];
+      const out = {};
+      for (const key of keys) {
+        out[key] = (st[key] || 0) + ((p.vals[key] || 0) * k);
+      }
+      return out;
+    }
+
+    function applyAdjustments(srcData, dstData, params, w, h) {
+      const src = srcData.data;
+      const dst = dstData.data;
+      const expMult = Math.pow(2, params.exposure / 65);
+      const contrastF = (params.contrast / 100) * 1.15;
+      const cSlope = contrastF >= 0 ? 1 + contrastF : 1 / (1 - contrastF);
+      const hiAmt = params.highlights / 100;
+      const shAmt = params.shadows / 100;
+      const tempR = params.temp * 0.45;
+      const tempB = -params.temp * 0.45;
+      const tintG = params.tint * 0.35;
+      const satMult = Math.max(0, 1 + params.saturation / 100);
+      const vibAmt = params.vibrance / 100;
+      const fadeAmt = (params.fade / 100) * 48;
+      const clarityAmt = (params.clarity / 100) * 0.35;
+      const grainAmt = (params.grain / 100) * 34;
+      const vigAmt = (params.vignette / 100) * 0.78;
+      const cx = w * 0.5, cy = h * 0.5;
+      const maxR2 = cx * cx + cy * cy;
+
+      let seed = 1337;
+      for (let i = 0, p = 0; i < src.length; i += 4, p++) {
+        let r = src[i] * expMult;
+        let g = src[i + 1] * expMult;
+        let b = src[i + 2] * expMult;
+
+        // Highlights / Shadows
+        const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+        if (hiAmt !== 0 && lum > 0.5) {
+          const factor = 1 + hiAmt * (lum - 0.5) * 0.9;
+          r *= factor; g *= factor; b *= factor;
+        }
+        if (shAmt !== 0 && lum < 0.5) {
+          const boost = shAmt * (0.5 - lum) * 95;
+          r += boost; g += boost; b += boost;
+        }
+
+        // Contrast + Clarity punch
+        const slope = cSlope * (1 + clarityAmt * (0.5 - Math.abs(lum - 0.5)));
+        r = (r - 128) * slope + 128;
+        g = (g - 128) * slope + 128;
+        b = (b - 128) * slope + 128;
+
+        // White balance (Temp / Tint)
+        r += tempR;
+        g += tintG;
+        b += tempB;
+
+        // Vibrance & Saturation
+        const gray = 0.299 * r + 0.587 * g + 0.114 * b;
+        if (vibAmt !== 0) {
+          const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+          const sat = mx > 0 ? (mx - mn) / mx : 0;
+          const v = 1 + vibAmt * (1 - sat) * 0.85;
+          r = gray + (r - gray) * v;
+          g = gray + (g - gray) * v;
+          b = gray + (b - gray) * v;
+        }
+        if (satMult !== 1) {
+          r = gray + (r - gray) * satMult;
+          g = gray + (g - gray) * satMult;
+          b = gray + (b - gray) * satMult;
+        }
+
+        // Fade (lifted blacks)
+        if (fadeAmt > 0) {
+          r = r * (1 - fadeAmt / 255) + fadeAmt;
+          g = g * (1 - fadeAmt / 255) + fadeAmt;
+          b = b * (1 - fadeAmt / 255) + fadeAmt;
+        }
+
+        // Vignette
+        if (vigAmt > 0) {
+          const x = p % w;
+          const y = (p - x) / w;
+          const dx = x - cx, dy = y - cy;
+          const d2 = (dx * dx + dy * dy) / maxR2;
+          const v = Math.max(0.15, 1 - d2 * vigAmt * 1.35);
+          r *= v; g *= v; b *= v;
+        }
+
+        // Film Grain
+        if (grainAmt > 0) {
+          seed = (seed * 1664525 + 1013904223) | 0;
+          const n = ((seed >>> 24) / 255 - 0.5) * grainAmt;
+          r += n; g += n; b += n;
+        }
+
+        dst[i] = r < 0 ? 0 : r > 255 ? 255 : r;
+        dst[i + 1] = g < 0 ? 0 : g > 255 ? 255 : g;
+        dst[i + 2] = b < 0 ? 0 : b > 255 ? 255 : b;
+        dst[i + 3] = src[i + 3];
       }
     }
-    (async () => {
-      const module = await loadWasmModule();
-      globalThis.lightcraftModule = module;
-      await init({ module_or_path: module });
-      globalThis.lightcraft = { command };
-      start(new Uint8Array());
-    })().catch((e) => {
-      console.error(e);
-      const el = document.getElementById("lightcraft_loading");
-      if (el) el.textContent = "Không tải được Phong: " + e;
+
+    let rafId = 0;
+    function render() {
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        if (!baseImageData) return;
+        if (comparing) {
+          pctx.putImageData(baseImageData, 0, 0);
+          return;
+        }
+        const out = pctx.createImageData(baseImageData.width, baseImageData.height);
+        applyAdjustments(baseImageData, out, getEffectiveParams(state), baseImageData.width, baseImageData.height);
+        pctx.putImageData(out, 0, 0);
+      });
+    }
+
+    function renderPresetThumbs() {
+      if (!sourceImg) return;
+      const tc = document.createElement("canvas");
+      tc.width = 72; tc.height = 72;
+      const tctx = tc.getContext("2d", { willReadFrequently: true });
+      const sw = sourceImg.naturalWidth || sourceImg.width;
+      const sh = sourceImg.naturalHeight || sourceImg.height;
+      const side = Math.min(sw, sh);
+      tctx.drawImage(sourceImg, (sw - side)/2, (sh - side)/2, side, side, 0, 0, 72, 72);
+      const baseThumb = tctx.getImageData(0, 0, 72, 72);
+
+      document.querySelectorAll(".preset-thumb canvas").forEach(cv => {
+        const pid = cv.dataset.preset;
+        const ctx = cv.getContext("2d");
+        const out = ctx.createImageData(72, 72);
+        applyAdjustments(baseThumb, out, getEffectiveParams({ ...DEFAULT_STATE, preset: pid, presetStrength: 100 }), 72, 72);
+        ctx.putImageData(out, 0, 0);
+      });
+    }
+
+    function renderPanel() {
+      if (activeTab === "presets") {
+        const curPreset = PRESETS.find(p => p.id === state.preset) || PRESETS[0];
+        panel.innerHTML = `
+          ${state.preset !== "goc" ? `
+          <div>
+            <div class="slider-header">
+              <span class="slider-title">Cường độ: ${curPreset.name}</span>
+              <span class="slider-val" id="presetVal">${state.presetStrength}%</span>
+            </div>
+            <input type="range" class="ios-slider" id="presetSlider" min="0" max="100" value="${state.presetStrength}">
+          </div>` : ""}
+          <div class="presets-strip">
+            ${PRESETS.map(p => `
+              <div class="preset-card ${state.preset === p.id ? "active" : ""}" data-preset="${p.id}">
+                <div class="preset-thumb"><canvas width="72" height="72" data-preset="${p.id}"></canvas></div>
+                <span class="preset-name">${p.name}</span>
+              </div>
+            `).join("")}
+          </div>
+        `;
+        renderPresetThumbs();
+        panel.querySelectorAll(".preset-card").forEach(el => {
+          el.onclick = () => {
+            state.preset = el.dataset.preset;
+            state.presetStrength = 100;
+            pushHistory();
+            render();
+            renderPanel();
+          };
+        });
+        const ps = document.getElementById("presetSlider");
+        if (ps) {
+          ps.oninput = () => {
+            state.presetStrength = Number(ps.value);
+            document.getElementById("presetVal").textContent = state.presetStrength + "%";
+            render();
+          };
+          ps.onchange = () => pushHistory();
+        }
+      } else if (TOOL_GROUPS[activeTab]) {
+        const tools = TOOL_GROUPS[activeTab];
+        const curKey = activeTool[activeTab];
+        const cur = tools.find(t => t.key === curKey) || tools[0];
+        const val = state[cur.key];
+        panel.innerHTML = `
+          <div>
+            <div class="slider-header">
+              <span class="slider-title">${cur.label}</span>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <button class="reset-link" id="btnResetTool">Đặt lại</button>
+                <span class="slider-val" id="toolVal">${val > 0 ? "+" + val : val}</span>
+              </div>
+            </div>
+            <input type="range" class="ios-slider" id="toolSlider" min="${cur.min}" max="${cur.max}" value="${val}">
+          </div>
+          <div class="subtools">
+            ${tools.map(t => `
+              <button class="subchip ${t.key === cur.key ? "active" : ""} ${state[t.key] !== 0 ? "modified" : ""}" data-key="${t.key}">
+                <span class="subchip-icon">${t.icon}</span>
+                <span>${t.label}</span>
+                <span class="dot"></span>
+              </button>
+            `).join("")}
+          </div>
+        `;
+        const sl = document.getElementById("toolSlider");
+        const tv = document.getElementById("toolVal");
+        sl.oninput = () => {
+          const v = Number(sl.value);
+          state[cur.key] = v;
+          tv.textContent = v > 0 ? "+" + v : String(v);
+          render();
+        };
+        sl.onchange = () => { pushHistory(); renderPanel(); };
+        document.getElementById("btnResetTool").onclick = () => {
+          state[cur.key] = 0; pushHistory(); render(); renderPanel();
+        };
+        panel.querySelectorAll(".subchip").forEach(btn => {
+          btn.onclick = () => { activeTool[activeTab] = btn.dataset.key; renderPanel(); };
+        });
+      } else if (activeTab === "crop") {
+        panel.innerHTML = `
+          <div class="crop-row">
+            <button class="crop-btn" id="btnRotL">↺ Xoay trái 90°</button>
+            <button class="crop-btn" id="btnRotR">↻ Xoay phải 90°</button>
+            <button class="crop-btn ${state.flipH ? "active" : ""}" id="btnFlipH">⇄ Lật ngang</button>
+            <button class="crop-btn ${state.flipV ? "active" : ""}" id="btnFlipV">⇅ Lật dọc</button>
+          </div>
+          <div class="crop-row">
+            ${ASPECTS.map(a => `<button class="crop-btn ${state.aspect === a.id ? "active" : ""}" data-aspect="${a.id}">${a.label}</button>`).join("")}
+          </div>
+        `;
+        document.getElementById("btnRotL").onclick = () => { state.rotate = (state.rotate + 270) % 360; prepareBaseBitmap(); pushHistory(); render(); };
+        document.getElementById("btnRotR").onclick = () => { state.rotate = (state.rotate + 90) % 360; prepareBaseBitmap(); pushHistory(); render(); };
+        document.getElementById("btnFlipH").onclick = () => { state.flipH = !state.flipH; prepareBaseBitmap(); pushHistory(); render(); renderPanel(); };
+        document.getElementById("btnFlipV").onclick = () => { state.flipV = !state.flipV; prepareBaseBitmap(); pushHistory(); render(); renderPanel(); };
+        panel.querySelectorAll("[data-aspect]").forEach(btn => {
+          btn.onclick = () => { state.aspect = btn.dataset.aspect; prepareBaseBitmap(); pushHistory(); render(); renderPanel(); };
+        });
+      } else if (activeTab === "photos") {
+        panel.innerHTML = `
+          <div class="slider-header">
+            <span class="slider-title">Chọn ảnh mẫu hoặc nhập từ iPhone</span>
+            <button class="reset-link" id="btnImportInline" style="color:var(--accent);font-weight:600;">＋ Chọn từ máy</button>
+          </div>
+          <div class="photos-strip">
+            ${samplePhotos.map((p, idx) => `
+              <div class="photo-item ${idx === activePhotoIdx ? "active" : ""}" data-idx="${idx}">
+                <img src="${p.url}" alt="${p.name}">
+              </div>
+            `).join("")}
+          </div>
+        `;
+        document.getElementById("btnImportInline").onclick = () => document.getElementById("fileInput").click();
+        panel.querySelectorAll(".photo-item").forEach(el => {
+          el.onclick = () => {
+            activePhotoIdx = Number(el.dataset.idx);
+            loadImageURL(samplePhotos[activePhotoIdx].url);
+            renderPanel();
+          };
+        });
+      }
+    }
+
+    // Tab switching
+    document.querySelectorAll(".tab-btn").forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        activeTab = btn.dataset.tab;
+        renderPanel();
+      };
     });
+
+    // Import photo
+    document.getElementById("btnImport").onclick = () => document.getElementById("fileInput").click();
+    document.getElementById("fileInput").onchange = (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const url = URL.createObjectURL(file);
+      samplePhotos.unshift({ name: file.name, url });
+      activePhotoIdx = 0;
+      loadImageURL(url);
+      showToast("Đã mở ảnh: " + file.name);
+      e.target.value = "";
+    };
+
+    // Undo / Redo / Reset / Auto
+    document.getElementById("btnUndo").onclick = () => {
+      if (historyIdx > 0) {
+        historyIdx--; state = JSON.parse(history[historyIdx]);
+        prepareBaseBitmap(); render(); renderPanel(); updateUndoRedo();
+      }
+    };
+    document.getElementById("btnRedo").onclick = () => {
+      if (historyIdx < history.length - 1) {
+        historyIdx++; state = JSON.parse(history[historyIdx]);
+        prepareBaseBitmap(); render(); renderPanel(); updateUndoRedo();
+      }
+    };
+    document.getElementById("btnResetAll").onclick = () => {
+      state = { ...DEFAULT_STATE };
+      prepareBaseBitmap(); pushHistory(); render(); renderPanel();
+      showToast("Đã đặt lại ảnh gốc");
+    };
+    document.getElementById("btnAuto").onclick = () => {
+      state.exposure = 10; state.contrast = 14; state.highlights = -16;
+      state.shadows = 20; state.vibrance = 18; state.clarity = 15;
+      pushHistory(); render(); renderPanel();
+      showToast("✨ Đã tối ưu ánh sáng & màu tự động");
+    };
+
+    // Hold to Compare Before/After
+    const startCompare = (e) => { e.preventDefault(); comparing = true; badge.classList.add("show"); render(); };
+    const endCompare = () => { if (!comparing) return; comparing = false; badge.classList.remove("show"); render(); };
+    const cmpBtn = document.getElementById("btnCompare");
+    ["pointerdown", "touchstart"].forEach(ev => cmpBtn.addEventListener(ev, startCompare));
+    ["pointerup", "pointerleave", "pointercancel", "touchend"].forEach(ev => window.addEventListener(ev, endCompare));
+
+    // Export photo (iOS WKWebView Share Sheet + Browser download)
+    document.getElementById("btnExport").onclick = () => {
+      const dataUrl = preview.toDataURL("image/jpeg", 0.94);
+      const filename = "Phong_" + Date.now() + ".jpg";
+      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.phongExport) {
+        const base64 = dataUrl.split(",")[1];
+        window.webkit.messageHandlers.phongExport.postMessage({ filename, data: base64 });
+        showToast("Đang mở bảng chia sẻ iPhone…");
+      } else {
+        const a = document.createElement("a");
+        a.href = dataUrl; a.download = filename; a.click();
+        showToast("Đã lưu ảnh: " + filename);
+      }
+    };
+
+    // Init
+    samplePhotos = generateSamplePhotos();
+    loadImageURL(samplePhotos[0].url);
+    renderPanel();
+    updateUndoRedo();
   </script>
 </body>
 </html>
