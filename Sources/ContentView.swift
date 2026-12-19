@@ -1,6 +1,8 @@
 import SwiftUI
 import WebKit
 import Photos
+import Vision
+import UIKit
 
 struct ContentView: View {
     var body: some View {
@@ -25,9 +27,9 @@ struct PhongWebView: UIViewRepresentable {
         let schemeHandler = LocalBundleSchemeHandler()
         config.setURLSchemeHandler(schemeHandler, forURLScheme: "phong")
 
-        // Bridge for saving exported photos to iOS Share Sheet / Photo Library
         let userContentController = WKUserContentController()
         userContentController.add(context.coordinator, name: "phongExport")
+        userContentController.add(context.coordinator, name: "phongDetectFace")
         config.userContentController = userContentController
 
         let webView = WKWebView(frame: .zero, configuration: config)
@@ -53,8 +55,15 @@ struct PhongWebView: UIViewRepresentable {
         weak var webView: WKWebView?
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard message.name == "phongExport",
-                  let dict = message.body as? [String: Any],
+            if message.name == "phongExport" {
+                handleExport(message.body)
+            } else if message.name == "phongDetectFace" {
+                handleDetectFace(message.body)
+            }
+        }
+
+        private func handleExport(_ body: Any) {
+            guard let dict = body as? [String: Any],
                   let base64 = dict["data"] as? String,
                   let filename = dict["filename"] as? String,
                   let data = Data(base64Encoded: base64) else {
@@ -74,6 +83,78 @@ struct PhongWebView: UIViewRepresentable {
                 }
             } catch {
                 print("Phong export error: \(error)")
+            }
+        }
+
+        // Apple Vision AI Face & Landmark Detection (runs locally on iPhone Neural Engine)
+        private func handleDetectFace(_ body: Any) {
+            guard let dict = body as? [String: Any],
+                  let base64 = dict["data"] as? String,
+                  let data = Data(base64Encoded: base64),
+                  let uiImage = UIImage(data: data),
+                  let cgImage = uiImage.cgImage else {
+                sendLandmarksToJS(nil)
+                return
+            }
+
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let request = VNDetectFaceLandmarksRequest()
+                let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+                do {
+                    try handler.perform([request])
+                    guard let face = (request.results as? [VNFaceObservation])?.max(by: {
+                        ($0.boundingBox.width * $0.boundingBox.height) < ($1.boundingBox.width * $1.boundingBox.height)
+                    }) else {
+                        self?.sendLandmarksToJS(nil)
+                        return
+                    }
+
+                    let box = face.boundingBox
+                    // Convert Vision (origin bottom-left) to Canvas (origin top-left)
+                    let fx = box.midX
+                    let fy = 1.0 - box.midY
+                    let fr = max(box.width, box.height) * 0.56
+
+                    func mapPoints(_ region: VNFaceLandmarkRegion2D?) -> [[Double]]? {
+                        guard let pts = region?.normalizedPoints, !pts.isEmpty else { return nil }
+                        return pts.map { pt in
+                            let x = Double(box.origin.x + pt.x * box.width)
+                            let y = Double(1.0 - (box.origin.y + pt.y * box.height))
+                            return [x, y]
+                        }
+                    }
+
+                    var payload: [String: Any] = [
+                        "source": "apple-vision",
+                        "faceX": Double(fx),
+                        "faceY": Double(fy),
+                        "faceR": Double(fr)
+                    ]
+                    if let lm = face.landmarks {
+                        if let pts = mapPoints(lm.outerLips) { payload["outerLips"] = pts }
+                        if let pts = mapPoints(lm.leftEye) { payload["leftEye"] = pts }
+                        if let pts = mapPoints(lm.rightEye) { payload["rightEye"] = pts }
+                        if let pts = mapPoints(lm.leftEyebrow) { payload["leftEyebrow"] = pts }
+                        if let pts = mapPoints(lm.rightEyebrow) { payload["rightEyebrow"] = pts }
+                        if let pts = mapPoints(lm.nose) { payload["nose"] = pts }
+                    }
+                    self?.sendLandmarksToJS(payload)
+                } catch {
+                    self?.sendLandmarksToJS(nil)
+                }
+            }
+        }
+
+        private func sendLandmarksToJS(_ payload: [String: Any]?) {
+            DispatchQueue.main.async { [weak self] in
+                guard let webView = self?.webView else { return }
+                if let payload = payload,
+                   let jsonData = try? JSONSerialization.data(withJSONObject: payload),
+                   let jsonStr = String(data: jsonData, encoding: .utf8) {
+                    webView.evaluateJavaScript("window.__phongApplyLandmarks && window.__phongApplyLandmarks(\(jsonStr));", completionHandler: nil)
+                } else {
+                    webView.evaluateJavaScript("window.__phongApplyLandmarks && window.__phongApplyLandmarks(null);", completionHandler: nil)
+                }
             }
         }
 

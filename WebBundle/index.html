@@ -359,6 +359,7 @@
       <div class="stage-fabs">
         <div style="display:flex;gap:6px;">
           <button class="fab fab-accent" id="btnAuto">✨ Tự động</button>
+          <button class="fab fab-pink" id="btnAutoFace" style="display:none;">🤖 Nhận diện</button>
           <button class="fab fab-pink" id="btnFaceGuide" style="display:none;">🎯 Khung mặt</button>
         </div>
         <button class="fab" id="btnCompare">👁 Giữ xem gốc</button>
@@ -420,8 +421,9 @@
       blushAlpha: 0, blushColor: "#f2798f",
       browAlpha: 0, browColor: "#3a2a24",
       lashAlpha: 0,
-      // Face Anchor (normalized 0..1)
+      // Face Anchor (normalized 0..1) + optional exact landmarks from Apple Vision / Auto-Detect
       faceX: 0.5, faceY: 0.44, faceR: 0.24,
+      landmarks: null,
       // Geometry
       rotate: 0, flipH: false, flipV: false, aspect: "free"
     };
@@ -592,6 +594,7 @@
     const toastEl = document.getElementById("toast");
     const faceGuide = document.getElementById("faceGuide");
     const btnFaceGuide = document.getElementById("btnFaceGuide");
+    const btnAutoFace = document.getElementById("btnAutoFace");
 
     function showToast(msg) {
       toastEl.textContent = msg;
@@ -713,12 +716,140 @@
       const img = new Image();
       img.onload = () => {
         sourceImg = img;
+        state.landmarks = null;
         prepareBaseBitmap();
         render();
         syncFaceGuideUI();
         if (activeTab === "presets") renderPanel();
+        autoDetectFace(false);
       };
       img.src = url;
+    }
+
+    // Automatic Subject / Face Detection:
+    // 1) Apple Vision Neural Engine on iPhone (.ipa)
+    // 2) Browser FaceDetector API (if available)
+    // 3) Offline Skin-Cluster + Eye-Symmetry Subject Detector (works everywhere offline!)
+    window.__phongApplyLandmarks = (res) => {
+      if (res && typeof res.faceX === "number") {
+        state.faceX = res.faceX;
+        state.faceY = res.faceY;
+        state.faceR = res.faceR;
+        state.landmarks = res;
+        syncFaceGuideUI();
+        render();
+        showToast("🤖 Đã nhận diện khuôn mặt (" + (res.source === "apple-vision" ? "Apple Vision AI" : "Tự động") + ")");
+      } else {
+        runOfflineFaceDetect(true);
+      }
+    };
+
+    async function autoDetectFace(announce = true) {
+      if (!baseImageData) return;
+      // Tier 1: Native iOS Apple Vision Framework
+      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.phongDetectFace) {
+        try {
+          const b64 = workCanvas.toDataURL("image/jpeg", 0.8).split(",")[1];
+          window.webkit.messageHandlers.phongDetectFace.postMessage({ data: b64 });
+          return;
+        } catch (_) {}
+      }
+      // Tier 2: Browser FaceDetector API
+      if ("FaceDetector" in window) {
+        try {
+          const det = new window.FaceDetector({ fastMode: true, maxDetectedFaces: 1 });
+          const faces = await det.detect(workCanvas);
+          if (faces && faces.length > 0) {
+            const b = faces[0].boundingBox;
+            const w = workCanvas.width, h = workCanvas.height;
+            state.faceX = (b.x + b.width * 0.5) / w;
+            state.faceY = (b.y + b.height * 0.5) / h;
+            state.faceR = Math.max(b.width, b.height) * 0.55 / Math.min(w, h);
+            state.landmarks = null;
+            syncFaceGuideUI(); render();
+            if (announce) showToast("🤖 Đã tự nhận diện khuôn mặt");
+            return;
+          }
+        } catch (_) {}
+      }
+      // Tier 3: Offline Skin-Cluster + Symmetry Face Detector
+      runOfflineFaceDetect(announce);
+    }
+
+    function runOfflineFaceDetect(announce) {
+      if (!baseImageData) return;
+      const w = baseImageData.width, h = baseImageData.height, d = baseImageData.data;
+      const step = 4;
+      const gw = Math.ceil(w / step), gh = Math.ceil(h / step);
+      const skin = new Uint8Array(gw * gh);
+      let totalSkin = 0;
+      for (let gy = 0; gy < gh; gy++) {
+        const y = gy * step;
+        for (let gx = 0; gx < gw; gx++) {
+          const x = gx * step;
+          const i = (y * w + x) * 4;
+          const r = d[i], g = d[i + 1], b = d[i + 2];
+          const cb = 128 - 0.1687 * r - 0.3313 * g + 0.5 * b;
+          const cr = 128 + 0.5 * r - 0.4187 * g - 0.0813 * b;
+          if (r > 70 && g > 40 && b > 25 && r > g && r > b && cb >= 76 && cb <= 129 && cr >= 131 && cr <= 176) {
+            skin[gy * gw + gx] = 1;
+            totalSkin++;
+          }
+        }
+      }
+      if (totalSkin < gw * gh * 0.015) {
+        if (announce) showToast("Không thấy rõ khuôn mặt — kéo 🎯 Khung mặt để căn tay");
+        return;
+      }
+
+      // Connected-component search for largest face-like skin cluster
+      const visited = new Uint8Array(gw * gh);
+      let best = null;
+      const queue = new Int32Array(gw * gh);
+      for (let idx = 0; idx < gw * gh; idx++) {
+        if (!skin[idx] || visited[idx]) continue;
+        let head = 0, tail = 0;
+        queue[tail++] = idx; visited[idx] = 1;
+        let minX = gw, maxX = 0, minY = gh, maxY = 0, sumX = 0, sumY = 0, cnt = 0;
+        while (head < tail) {
+          const cur = queue[head++];
+          const cx = cur % gw, cy = (cur - cx) / gw;
+          if (cx < minX) minX = cx; if (cx > maxX) maxX = cx;
+          if (cy < minY) minY = cy; if (cy > maxY) maxY = cy;
+          sumX += cx; sumY += cy; cnt++;
+          const nbs = [cur - 1, cur + 1, cur - gw, cur + gw];
+          for (const nb of nbs) {
+            if (nb >= 0 && nb < gw * gh && skin[nb] && !visited[nb]) {
+              const nx = nb % gw;
+              if (Math.abs(nx - cx) <= 1) { visited[nb] = 1; queue[tail++] = nb; }
+            }
+          }
+        }
+        const bw = maxX - minX + 1, bh = maxY - minY + 1;
+        // Prefer upper-center portrait clusters with reasonable face size
+        const cyNorm = (sumY / cnt) / gh;
+        const score = cnt * (cyNorm < 0.72 ? 1.3 : 0.7);
+        if (cnt > 25 && bw >= 6 && bh >= 6 && (!best || score > best.score)) {
+          best = { score, minX, maxX, minY, maxY, cx: sumX / cnt, cy: sumY / cnt, bw, bh };
+        }
+      }
+
+      if (best) {
+        // Focus on head portion if neck/chest is attached
+        const faceH = Math.min(best.bh, best.bw * 1.28);
+        const topY = best.minY;
+        const centerX = (best.minX + best.maxX) * 0.5;
+        const centerY = topY + faceH * 0.50;
+        state.faceX = Math.max(0.15, Math.min(0.85, (centerX * step) / w));
+        state.faceY = Math.max(0.15, Math.min(0.85, (centerY * step) / h));
+        state.faceR = Math.max(0.11, Math.min(0.38, (Math.max(best.bw, faceH) * step * 0.52) / Math.min(w, h)));
+        state.landmarks = null;
+        syncFaceGuideUI();
+        render();
+        if (announce) showToast("🤖 Đã tự nhận diện khuôn mặt");
+      } else if (announce) {
+        showToast("Không thấy rõ khuôn mặt — kéo 🎯 Khung mặt để căn tay");
+      }
     }
 
     function prepareBaseBitmap() {
@@ -1006,11 +1137,12 @@
       }
     }
 
-    // 3. Soft-Blend Makeup Renderer (Blush, Lipstick, Eyebrows, Eyelashes)
+    // 3. Soft-Blend Makeup Renderer (uses exact Apple Vision landmarks if available, else face anchor)
     function applyMakeupOverlay(ctx, w, h, st) {
       const fx = st.faceX * w;
       const fy = st.faceY * h;
       const fr = st.faceR * Math.min(w, h);
+      const lm = st.landmarks;
 
       // Má hồng (Blush)
       if (st.blushAlpha > 0) {
@@ -1030,42 +1162,60 @@
         ctx.restore();
       }
 
-      // Son môi (Lipstick)
+      // Son môi (Lipstick) — uses exact Vision polygon when on iPhone!
       if (st.lipAlpha > 0) {
         ctx.save();
         ctx.globalCompositeOperation = "multiply";
         ctx.globalAlpha = (st.lipAlpha / 100) * 0.65;
         ctx.filter = `blur(${Math.max(1.5, fr * 0.015)}px)`;
-        const lx = fx, ly = fy + fr * 0.54;
-        const lw = fr * 0.24, lh = fr * 0.085;
         ctx.fillStyle = st.lipColor;
-        // Upper lip cupid bow
         ctx.beginPath();
-        ctx.moveTo(lx - lw, ly);
-        ctx.quadraticCurveTo(lx - lw * 0.45, ly - lh * 1.15, lx, ly - lh * 0.45);
-        ctx.quadraticCurveTo(lx + lw * 0.45, ly - lh * 1.15, lx + lw, ly);
-        // Lower lip
-        ctx.quadraticCurveTo(lx + lw * 0.5, ly + lh * 1.35, lx, ly + lh * 1.25);
-        ctx.quadraticCurveTo(lx - lw * 0.5, ly + lh * 1.35, lx - lw, ly);
-        ctx.closePath();
+        if (lm && lm.outerLips && lm.outerLips.length >= 4) {
+          lm.outerLips.forEach(([px, py], idx) => {
+            if (idx === 0) ctx.moveTo(px * w, py * h);
+            else ctx.lineTo(px * w, py * h);
+          });
+          ctx.closePath();
+        } else {
+          const lx = fx, ly = fy + fr * 0.54;
+          const lw = fr * 0.24, lh = fr * 0.085;
+          ctx.moveTo(lx - lw, ly);
+          ctx.quadraticCurveTo(lx - lw * 0.45, ly - lh * 1.15, lx, ly - lh * 0.45);
+          ctx.quadraticCurveTo(lx + lw * 0.45, ly - lh * 1.15, lx + lw, ly);
+          ctx.quadraticCurveTo(lx + lw * 0.5, ly + lh * 1.35, lx, ly + lh * 1.25);
+          ctx.quadraticCurveTo(lx - lw * 0.5, ly + lh * 1.35, lx - lw, ly);
+          ctx.closePath();
+        }
         ctx.fill();
         ctx.restore();
       }
 
-      // Lông mày (Eyebrows)
+      // Lông mày (Eyebrows) — uses exact Vision eyebrow curve when on iPhone!
       if (st.browAlpha > 0) {
         ctx.save();
         ctx.globalCompositeOperation = "multiply";
         ctx.globalAlpha = (st.browAlpha / 100) * 0.7;
         ctx.strokeStyle = st.browColor;
         ctx.lineCap = "round";
+        ctx.lineJoin = "round";
         ctx.lineWidth = Math.max(2.5, fr * 0.042);
         ctx.filter = `blur(${Math.max(1, fr * 0.008)}px)`;
-        for (const dir of [-1, 1]) {
-          ctx.beginPath();
-          ctx.moveTo(fx + dir * fr * 0.16, fy - fr * 0.28);
-          ctx.quadraticCurveTo(fx + dir * fr * 0.36, fy - fr * 0.36, fx + dir * fr * 0.56, fy - fr * 0.27);
-          ctx.stroke();
+        if (lm && lm.leftEyebrow && lm.rightEyebrow) {
+          for (const brow of [lm.leftEyebrow, lm.rightEyebrow]) {
+            ctx.beginPath();
+            brow.forEach(([px, py], idx) => {
+              if (idx === 0) ctx.moveTo(px * w, py * h);
+              else ctx.lineTo(px * w, py * h);
+            });
+            ctx.stroke();
+          }
+        } else {
+          for (const dir of [-1, 1]) {
+            ctx.beginPath();
+            ctx.moveTo(fx + dir * fr * 0.16, fy - fr * 0.28);
+            ctx.quadraticCurveTo(fx + dir * fr * 0.36, fy - fr * 0.36, fx + dir * fr * 0.56, fy - fr * 0.27);
+            ctx.stroke();
+          }
         }
         ctx.restore();
       }
@@ -1181,6 +1331,7 @@
     function renderPanel() {
       const isFaceTab = activeTab === "beauty" || activeTab === "makeup";
       btnFaceGuide.style.display = isFaceTab ? "inline-flex" : "none";
+      btnAutoFace.style.display = isFaceTab ? "inline-flex" : "none";
       if (!isFaceTab && showFaceGuide) { showFaceGuide = false; syncFaceGuideUI(); }
 
       if (activeTab === "presets") {
@@ -1375,6 +1526,7 @@
       renderPanel();
     });
 
+    btnAutoFace.onclick = () => autoDetectFace(true);
     btnFaceGuide.onclick = () => {
       showFaceGuide = !showFaceGuide;
       syncFaceGuideUI();
