@@ -127,17 +127,19 @@
       touch-action: none;
     }
 
-    /* Unified Micro Studio HUD Strip (sits cleanly between photo and drawer — ZERO photo overlap!) */
+    /* Unified Micro Studio HUD Strip (sits cleanly between photo and drawer — ZERO wrap, ZERO photo overlap!) */
     .hud-strip {
-      flex: 0 0 34px;
+      flex: 0 0 36px;
       display: flex; align-items: center; justify-content: space-between;
-      padding: 0 12px;
+      gap: 6px; padding: 0 10px;
       background: #08080a;
       border-top: 0.5px solid rgba(255,255,255,0.06);
+      overflow-x: auto; scrollbar-width: none;
     }
-    .hud-group { display: flex; align-items: center; gap: 6px; }
+    .hud-strip::-webkit-scrollbar { display: none; }
+    .hud-group { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
     .zoom-pill {
-      display: inline-flex; align-items: center; gap: 1px;
+      display: inline-flex; align-items: center; gap: 1px; flex-shrink: 0;
       background: var(--surface-2);
       border: 0.5px solid var(--border);
       border-radius: 999px; padding: 1px 3px;
@@ -156,10 +158,10 @@
       padding: 0 2px;
     }
     .fab {
-      height: 24px; padding: 0 9px; border-radius: 999px;
+      height: 24px; padding: 0 8px; border-radius: 999px; flex-shrink: 0;
       background: var(--surface-2);
       border: 0.5px solid var(--border);
-      color: var(--text-dim); font-size: 10.5px; font-weight: 600;
+      color: var(--text-dim); font-size: 10px; font-weight: 600; white-space: nowrap;
       display: inline-flex; align-items: center; gap: 4px; cursor: pointer;
       transition: transform 0.12s, background 0.15s, color 0.15s;
     }
@@ -838,8 +840,8 @@
       // Background Removal / Cutout
       bgEnabled: false,
       bgMode: "transparent",
-      bgFeather: 18,
-      bgRefine: 0,
+      bgFeather: 16,
+      bgRefine: 6,
       bgBlurAmt: 14,
       // VIP Pro Features (Magic Eraser, HD Enhance, Light Leaks, Film Frames, Eye/Teeth Brighten)
       hdEnhance: 0,
@@ -1977,6 +1979,17 @@
       const mh = hasSemantic ? fgMaskData.height : 0;
       const hairArr = hasSemantic ? fgMaskData.hair : null;
       const skinArr = hasSemantic ? fgMaskData.skin : null;
+      const alphaArr = hasSemantic ? fgMaskData.alpha : null;
+      const sampleBilinear = (arr, fxM, fyM) => {
+        const x0 = Math.max(0, Math.min(mw - 2, fxM | 0));
+        const y0 = Math.max(0, Math.min(mh - 2, fyM | 0));
+        const tx = fxM - x0, ty = fyM - y0;
+        const i00 = y0 * mw + x0;
+        return arr[i00] * (1 - tx) * (1 - ty)
+             + arr[i00 + 1] * tx * (1 - ty)
+             + arr[i00 + mw] * (1 - tx) * ty
+             + arr[i00 + mw + 1] * tx * ty;
+      };
       const curves = beauty ? beauty.curves : null;
       const hslCfg = beauty ? beauty.hsl : null;
       const useHsl = hasActiveHSL(hslCfg);
@@ -2012,15 +2025,15 @@
       for (let i = 0, p = 0; i < src.length; i += 4, p++) {
         let r = src[i], g = src[i + 1], b = src[i + 2];
 
-        // Sample AI Hair & Skin masks (strictly separating Hair vs Skin!)
-        let skinW = 0, hairW = 0;
+        // Bilinear sample AI Hair, Skin & Foreground masks (silky edges, zero blocky halo!)
+        let skinW = 0, hairW = 0, fgW = 1;
         if (hasSemantic && (smoothAmt > 0 || whitenAmt > 0 || hairDyeAmt > 0)) {
           const x = p % w, y = (p - x) / w;
-          const mx = Math.min(mw - 1, Math.floor((x * mw) / w));
-          const my = Math.min(mh - 1, Math.floor((y * mh) / h));
-          const mIdx = my * mw + mx;
-          hairW = hairArr[mIdx];
-          skinW = skinArr[mIdx];
+          const fxM = (x * (mw - 1)) / Math.max(1, w - 1);
+          const fyM = (y * (mh - 1)) / Math.max(1, h - 1);
+          hairW = sampleBilinear(hairArr, fxM, fyM);
+          skinW = sampleBilinear(skinArr, fxM, fyM);
+          fgW = sampleBilinear(alphaArr, fxM, fyM);
         }
 
         // Skin Smoothing & Whitening — STRICTLY on Skin Mask (never touches Hair, Eyes, Clothes or Background!)
@@ -2063,9 +2076,12 @@
           }
         }
 
-        // AI Hair Dye — STRICTLY on Hair Mask (adaptive salon-dye luminance lift so pastel/bright shades pop vividly even on jet-black hair!)
-        if (hairDyeAmt > 0 && hasSemantic && hairW > 0.20 && skinW < 0.25) {
-          const hw = Math.min(1, (hairW - 0.20) / 0.50) * hairDyeAmt;
+        // AI Hair Dye — STRICTLY inside Foreground Hair Mask (zero background halo, zero ear/skin bleed!)
+        if (hairDyeAmt > 0 && hasSemantic && hairW > 0.42 && fgW > 0.65 && skinW < 0.16) {
+          let t = Math.max(0, Math.min(1, (hairW - 0.42) / 0.36));
+          t = t * t * (3 - 2 * t); // smoothstep edge roll-off
+          const fgEdge = Math.max(0, Math.min(1, (fgW - 0.65) / 0.25));
+          const hw = t * fgEdge * hairDyeAmt;
           const hairLum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
           const dyeLum = (0.299 * dyeR + 0.587 * dyeG + 0.114 * dyeB) / 255;
           const baseLift = dyeLum > 0.35 ? 0.74 : 0.48;
@@ -2073,9 +2089,9 @@
           const targetR = Math.min(255, dyeR * lumBoost);
           const targetG = Math.min(255, dyeG * lumBoost);
           const targetB = Math.min(255, dyeB * lumBoost);
-          r = r + (targetR - r) * hw * 0.92;
-          g = g + (targetG - g) * hw * 0.92;
-          b = b + (targetB - b) * hw * 0.92;
+          r = r + (targetR - r) * hw * 0.90;
+          g = g + (targetG - g) * hw * 0.90;
+          b = b + (targetB - b) * hw * 0.90;
         }
 
         r *= expMult; g *= expMult; b *= expMult;
@@ -2196,22 +2212,42 @@
       const fr = st.faceR * Math.min(w, h);
       const lm = st.landmarks;
 
-      // Má hồng (Blush) — uses exact real cheekbones when AI detected!
+      // Má hồng (Blush) — masked strictly to Skin Mask so it NEVER paints over stray hair strands!
       if (st.blushAlpha > 0) {
-        ctx.save();
-        ctx.globalCompositeOperation = "multiply";
-        ctx.globalAlpha = (st.blushAlpha / 100) * 0.45;
+        const blushCv = document.createElement("canvas");
+        blushCv.width = w; blushCv.height = h;
+        const bctx = blushCv.getContext("2d");
         const cheeks = (lm && lm.leftCheek && lm.rightCheek)
           ? [[lm.leftCheek[0]*w, lm.leftCheek[1]*h, -1], [lm.rightCheek[0]*w, lm.rightCheek[1]*h, 1]]
           : [[fx - fr * 0.44, fy + fr * 0.16, -1], [fx + fr * 0.44, fy + fr * 0.16, 1]];
         for (const [bx, by, dir] of cheeks) {
           const br = fr * 0.26;
-          const g = ctx.createRadialGradient(bx, by, 2, bx, by, br);
+          const g = bctx.createRadialGradient(bx, by, 2, bx, by, br);
           g.addColorStop(0, st.blushColor);
           g.addColorStop(1, "rgba(255,255,255,0)");
-          ctx.fillStyle = g;
-          ctx.beginPath(); ctx.ellipse(bx, by, br * 1.15, br * 0.85, dir * 0.18, 0, Math.PI * 2); ctx.fill();
+          bctx.fillStyle = g;
+          bctx.beginPath(); bctx.ellipse(bx, by, br * 1.15, br * 0.85, dir * 0.18, 0, Math.PI * 2); bctx.fill();
         }
+        if (fgMaskData && fgMaskData.skin) {
+          const sm = document.createElement("canvas");
+          sm.width = fgMaskData.width; sm.height = fgMaskData.height;
+          const smCtx = sm.getContext("2d");
+          const smImg = smCtx.createImageData(sm.width, sm.height);
+          const sd = smImg.data;
+          for (let i = 0; i < fgMaskData.skin.length; i++) {
+            const p = i * 4;
+            sd[p] = 255; sd[p+1] = 255; sd[p+2] = 255;
+            sd[p+3] = Math.round(Math.max(0, Math.min(1, fgMaskData.skin[i] * 1.4)) * 255);
+          }
+          smCtx.putImageData(smImg, 0, 0);
+          bctx.globalCompositeOperation = "destination-in";
+          bctx.imageSmoothingEnabled = true; bctx.imageSmoothingQuality = "high";
+          bctx.drawImage(sm, 0, 0, w, h);
+        }
+        ctx.save();
+        ctx.globalCompositeOperation = "multiply";
+        ctx.globalAlpha = (st.blushAlpha / 100) * 0.45;
+        ctx.drawImage(blushCv, 0, 0);
         ctx.restore();
       }
 
@@ -2448,7 +2484,15 @@
 
       targetCtx.clearRect(0, 0, w, h);
       if (state.bgEnabled && fgMaskData) {
-        drawBackgroundLayer(targetCtx, w, h, state, subjCanvas, forExport);
+        // For DSLR bokeh blur, blur the original un-dyed scene so bright hair dye never creates a colored halo behind hair!
+        let bgSource = subjCanvas;
+        if (state.bgMode === "blur") {
+          const rawBg = document.createElement("canvas");
+          rawBg.width = w; rawBg.height = h;
+          rawBg.getContext("2d").putImageData(warped, 0, 0);
+          bgSource = rawBg;
+        }
+        drawBackgroundLayer(targetCtx, w, h, state, bgSource, forExport);
         const cut = buildRefinedSubjectCanvas(subjCanvas, w, h, state);
         targetCtx.drawImage(cut, 0, 0);
       } else {
