@@ -91,6 +91,31 @@
       position: relative;
       display: flex; align-items: center; justify-content: center;
       max-width: 100%; max-height: 100%;
+      transform-origin: center center;
+      will-change: transform;
+      touch-action: none;
+    }
+    .zoom-pill {
+      position: absolute; top: 10px; left: 12px;
+      display: inline-flex; align-items: center; gap: 2px;
+      background: rgba(22,22,26,0.82); backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(255,255,255,0.14);
+      border-radius: 999px; padding: 2px 4px;
+      z-index: 8;
+    }
+    .zoom-btn {
+      width: 24px; height: 24px; border-radius: 50%;
+      border: none; background: transparent; color: var(--text);
+      font-size: 14px; font-weight: 700; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+    .zoom-btn:active { background: rgba(255,255,255,0.16); }
+    .zoom-readout {
+      min-width: 38px; text-align: center;
+      font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums;
+      color: var(--accent); background: none; border: none; cursor: pointer;
+      padding: 0 3px;
     }
     canvas#preview {
       max-width: 100%; max-height: 100%;
@@ -394,6 +419,11 @@
           <div class="face-guide-label">Kéo khớp khuôn mặt</div>
           <div class="face-guide-resize" id="faceResize">⤡</div>
         </div>
+      </div>
+      <div class="zoom-pill" id="zoomPill">
+        <button class="zoom-btn" id="btnZoomOut" title="Thu nhỏ">−</button>
+        <button class="zoom-readout" id="btnZoomReset" title="Đặt lại vừa khung">100%</button>
+        <button class="zoom-btn" id="btnZoomIn" title="Phóng to">＋</button>
       </div>
       <canvas id="histogram" width="128" height="54"></canvas>
       <div class="stage-badge" id="badge">Ảnh gốc</div>
@@ -930,6 +960,100 @@
       });
     }
 
+    const canvasWrap = document.getElementById("canvasWrap");
+    const zoomReadout = document.getElementById("btnZoomReset");
+    let zoomScale = 1, panX = 0, panY = 0;
+
+    function clampPan() {
+      if (zoomScale <= 1.01) { panX = 0; panY = 0; return; }
+      const rect = preview.getBoundingClientRect();
+      const baseW = rect.width / zoomScale, baseH = rect.height / zoomScale;
+      const maxX = (baseW * (zoomScale - 1)) * 0.55;
+      const maxY = (baseH * (zoomScale - 1)) * 0.55;
+      panX = Math.max(-maxX, Math.min(maxX, panX));
+      panY = Math.max(-maxY, Math.min(maxY, panY));
+    }
+
+    function applyZoomTransform() {
+      clampPan();
+      canvasWrap.style.transform = `translate3d(${panX.toFixed(1)}px, ${panY.toFixed(1)}px, 0) scale(${zoomScale.toFixed(3)})`;
+      zoomReadout.textContent = Math.round(zoomScale * 100) + "%";
+      canvasWrap.style.cursor = zoomScale > 1.02 ? "grab" : "default";
+    }
+
+    function setZoom(next, resetPanIfOne = true) {
+      zoomScale = Math.max(1, Math.min(5, next));
+      if (zoomScale <= 1.01 && resetPanIfOne) { zoomScale = 1; panX = 0; panY = 0; }
+      applyZoomTransform();
+    }
+
+    document.getElementById("btnZoomIn").onclick = () => setZoom(zoomScale + 0.5);
+    document.getElementById("btnZoomOut").onclick = () => setZoom(zoomScale - 0.5);
+    document.getElementById("btnZoomReset").onclick = () => { setZoom(1, true); showToast("Đã đưa ảnh về 100%"); };
+
+    // Mouse wheel zoom on desktop demo
+    document.getElementById("stage").addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+      setZoom(zoomScale * factor);
+    }, { passive: false });
+
+    // Pinch-to-zoom, 1-finger pan when zoomed, and double-tap 1x <-> 2.5x on iPhone & desktop!
+    const activePtrs = new Map();
+    let pinchStartDist = 0, pinchStartZoom = 1;
+    let panStart = null, lastTapAt = 0;
+
+    canvasWrap.addEventListener("pointerdown", (e) => {
+      if (e.target === faceGuide || e.target.id === "faceResize") return;
+      canvasWrap.setPointerCapture(e.pointerId);
+      activePtrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (activePtrs.size === 1) {
+        const now = Date.now();
+        if (now - lastTapAt < 280) {
+          setZoom(zoomScale > 1.2 ? 1 : 2.5, true);
+          lastTapAt = 0;
+          panStart = null;
+          return;
+        }
+        lastTapAt = now;
+        if (zoomScale > 1.02) {
+          panStart = { x: e.clientX, y: e.clientY, px: panX, py: panY };
+          canvasWrap.style.cursor = "grabbing";
+        }
+      } else if (activePtrs.size === 2) {
+        panStart = null;
+        const pts = Array.from(activePtrs.values());
+        pinchStartDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) || 1;
+        pinchStartZoom = zoomScale;
+      }
+    });
+
+    canvasWrap.addEventListener("pointermove", (e) => {
+      if (!activePtrs.has(e.pointerId)) return;
+      activePtrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activePtrs.size === 2 && pinchStartDist > 0) {
+        const pts = Array.from(activePtrs.values());
+        const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        setZoom(pinchStartZoom * (dist / pinchStartDist), false);
+      } else if (activePtrs.size === 1 && panStart && zoomScale > 1.02) {
+        panX = panStart.px + (e.clientX - panStart.x);
+        panY = panStart.py + (e.clientY - panStart.y);
+        applyZoomTransform();
+      }
+    });
+
+    const endPtr = (e) => {
+      activePtrs.delete(e.pointerId);
+      if (activePtrs.size < 2) pinchStartDist = 0;
+      if (activePtrs.size === 0) {
+        panStart = null;
+        canvasWrap.style.cursor = zoomScale > 1.02 ? "grab" : "default";
+      }
+    };
+    canvasWrap.addEventListener("pointerup", endPtr);
+    canvasWrap.addEventListener("pointercancel", endPtr);
+
     function loadImageURL(url) {
       const img = new Image();
       img.onload = () => {
@@ -937,6 +1061,7 @@
         state.landmarks = null;
         fgMaskData = null;
         state.bgEnabled = false;
+        setZoom(1, true);
         prepareBaseBitmap();
         render();
         syncFaceGuideUI();
@@ -1765,15 +1890,15 @@
       });
     }
 
-    // Sync draggable Face Guide oval position to preview canvas display size
+    // Sync draggable Face Guide oval position to preview canvas display size (in unscaled local coordinates)
     function syncFaceGuideUI() {
-      const rect = preview.getBoundingClientRect();
-      if (!rect.width || !rect.height) return;
-      const rPx = state.faceR * Math.min(rect.width, rect.height);
+      const w = preview.clientWidth, h = preview.clientHeight;
+      if (!w || !h) return;
+      const rPx = state.faceR * Math.min(w, h);
       faceGuide.style.width = (rPx * 1.75) + "px";
       faceGuide.style.height = (rPx * 2.15) + "px";
-      faceGuide.style.left = (state.faceX * rect.width - rPx * 0.875) + "px";
-      faceGuide.style.top = (state.faceY * rect.height - rPx * 1.075) + "px";
+      faceGuide.style.left = (state.faceX * w - rPx * 0.875) + "px";
+      faceGuide.style.top = (state.faceY * h - rPx * 1.075) + "px";
       faceGuide.classList.toggle("show", showFaceGuide);
       btnFaceGuide.classList.toggle("active", showFaceGuide);
     }
