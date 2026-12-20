@@ -413,6 +413,17 @@
       font-size: 10px; color: var(--text-dim); margin-left: 5px; font-weight: 400;
       overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     }
+    .frame-toggle {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 3px 8px; border-radius: 999px;
+      background: var(--surface-2); border: 0.5px solid var(--border);
+      color: var(--text-dim); font-size: 10px; font-weight: 600; cursor: pointer;
+      transition: all 0.14s; white-space: nowrap;
+    }
+    .frame-toggle.active {
+      background: rgba(255, 118, 36, 0.20); border-color: rgba(255, 138, 43, 0.72); color: #ffa048;
+    }
+    .frame-toggle:active { transform: scale(0.95); }
 
     /* Crop & Photos */
     .crop-row, .photos-strip {
@@ -604,6 +615,10 @@
       <button class="tab-btn active" data-tab="presets">
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18"/><path d="M12 3v18"/></svg>
         <span>Bộ lọc</span>
+      </button>
+      <button class="tab-btn" data-tab="frames">
+        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 8h4M3 12h4M3 16h4M17 8h4M17 12h4M17 16h4"/></svg>
+        <span>Viền Film</span>
       </button>
       <button class="tab-btn" data-tab="beauty">
         <svg viewBox="0 0 24 24"><circle cx="12" cy="11" r="7"/><path d="M9.5 10h.01M14.5 10h.01"/><path d="M9.5 14a3.5 3.5 0 0 0 5 0"/></svg>
@@ -869,6 +884,8 @@
       vipLight: "none",
       vipLightAmt: 70,
       vipFrame: "none",
+      frameDateStamp: false,
+      frameNum: 14,
       eraserSize: 24,
       // Face Anchor (normalized 0..1) + optional exact landmarks from Apple Vision / Auto-Detect
       faceX: 0.5, faceY: 0.44, faceR: 0.24,
@@ -1876,69 +1893,690 @@
       ctx.restore();
     }
 
-    // VIP 5: Film Date Stamp, Polaroid, Leica EXIF & 35mm Film Strip Frames
+    // Authentic Film Lab Borders (Noritsu / Frontier / Hasselblad 120 / Darkroom / Contact Sheet / Slide / Instant)
+    const FILM_FRAMES = [
+      { id: "none", tag: "OFF", tc: "t-bw", label: "Không viền", desc: "Ảnh tràn viền gốc" },
+      { id: "lab_35mm_light", tag: "35MM", tc: "t-kodak", label: "35mm Lab sáng", desc: "Lỗ răng cưa sáng chuẩn máy scan lab + mã DX" },
+      { id: "lab_35mm_dark", tag: "35MM", tc: "t-bw", label: "35mm Lab đen", desc: "Dải âm bản 35mm nền tối sang trọng" },
+      { id: "lab_35mm_horiz", tag: "CINE", tc: "t-cine", label: "35mm Ngang", desc: "Cuộn phim răng cưa trên-dưới kiểu điện ảnh" },
+      { id: "lab_35mm_burn", tag: "00A", tc: "t-cine", label: "35mm Cháy sáng", desc: "Tấm đầu cuộn #00 rò sáng đỏ cam từ lab" },
+      { id: "lab_black_carrier", tag: "LAB", tc: "t-pro", label: "Viền đen Lab", desc: "Scan full viền đen nhám Noritsu / Frontier" },
+      { id: "lab_120_medium", tag: "120", tc: "t-kodak", label: "Medium 120", desc: "Phim 120 Hasselblad (2 khía chữ V + mã 6×7)" },
+      { id: "lab_contact", tag: "PROOF", tc: "t-cine", label: "Contact Sheet", desc: "Tờ in thử phòng tối + nét bút chì đỏ Magnum" },
+      { id: "lab_darkroom", tag: "PRINT", tc: "t-pro", label: "Rọi phòng tối", desc: "Giấy ảnh cotton thủ công + viền khung rọi đen" },
+      { id: "lab_print_white", tag: "4×6", tc: "t-inst", label: "Rửa Lab Trắng", desc: "Viền giấy ảnh 4×6 bóng trả từ tiệm rửa phim" },
+      { id: "lab_slide", tag: "E-6", tc: "t-slide", label: "Slide Dương bản", desc: "Khung bìa phim dương bản Kodachrome / E-6" },
+      { id: "polaroid", tag: "POLA", tc: "t-inst", label: "Polaroid", desc: "Khung ảnh chụp lấy liền Polaroid 600 cổ điển" },
+      { id: "instax", tag: "INSTAX", tc: "t-inst", label: "Instax Mini", desc: "Khung thẻ Fujifilm Instax Mini viền trắng" },
+      { id: "leica", tag: "LEICA", tc: "t-bw", label: "Khung Leica", desc: "Khung trắng chấm đỏ + thông số cuộn phim" },
+      { id: "date", tag: "DATE", tc: "t-cine", label: "Chỉ dấu ngày", desc: "Dấu ngày LED cam Contax / Mju II không viền" }
+    ];
+
+    function getFilmStockMeta(st) {
+      const pid = (st && st.preset) || "goc";
+      const map = {
+        kodak_portra400:   { code: "KODAK PORTRA 400", shortCode: "PORTRA 400", iso: "400", col: "#e89a3c", bw: false },
+        kodak_portra160:   { code: "KODAK PORTRA 160", shortCode: "PORTRA 160", iso: "160", col: "#e89a3c", bw: false },
+        kodak_portra800:   { code: "KODAK PORTRA 800", shortCode: "PORTRA 800", iso: "800", col: "#ea9c3a", bw: false },
+        kodak_gold200:     { code: "KODAK GB 200-7", shortCode: "GOLD 200", iso: "200", col: "#f0a030", bw: false },
+        kodak_ultramax400: { code: "KODAK GC 400-8", shortCode: "ULTRAMAX 400", iso: "400", col: "#f0a030", bw: false },
+        kodak_colorplus:   { code: "KODAK 200-8", shortCode: "COLORPLUS 200", iso: "200", col: "#e89832", bw: false },
+        kodak_proimage100: { code: "KODAK PROIMAGE 100", shortCode: "PROIMAGE 100", iso: "100", col: "#e89a3c", bw: false },
+        kodak_ektar100:    { code: "KODAK EKTAR 100", shortCode: "EKTAR 100", iso: "100", col: "#f09030", bw: false },
+        kodak_ektachrome100:{ code: "KODAK EKTACHROME E100", shortCode: "EKTACHROME", iso: "E-6", col: "#dce8f8", bw: false },
+        kodak_kodachrome64:{ code: "KODACHROME 64 · KR", shortCode: "KODACHROME 64", iso: "64", col: "#f5c062", bw: false },
+        kodak_aerocolor:   { code: "KODAK AEROCOLOR 125", shortCode: "AEROCOLOR 125", iso: "125", col: "#f08a40", bw: false },
+        kodak_vision3_250d:{ code: "KODAK 5207 · 250D", shortCode: "VISION3 250D", iso: "250D", col: "#f2a43b", bw: false },
+        kodak_vision3_500t:{ code: "KODAK 5219 · 500T", shortCode: "VISION3 500T", iso: "500T", col: "#f2a43b", bw: false },
+        fuji_pro400h:      { code: "FUJIFILM PRO 400H", shortCode: "PRO 400H", iso: "400", col: "#7ad69e", bw: false },
+        fuji_superia400:   { code: "FUJI SUPERIA 400", shortCode: "SUPERIA 400", iso: "400", col: "#7ad69e", bw: false },
+        fuji_c200:         { code: "FUJI CA 200", shortCode: "FUJI C200", iso: "200", col: "#80d8a0", bw: false },
+        fuji_natura1600:   { code: "FUJI NATURA 1600", shortCode: "NATURA 1600", iso: "1600", col: "#8ae0b0", bw: false },
+        fuji_cc:           { code: "FUJI CLASSIC CHROME", shortCode: "CLASSIC CHROME", iso: "200", col: "#d9b472", bw: false },
+        fuji_nc:           { code: "FUJI CLASSIC NEG", shortCode: "CLASSIC NEG", iso: "400", col: "#86d6a6", bw: false },
+        fuji_reala:        { code: "FUJIFILM REALA ACE", shortCode: "REALA ACE", iso: "100", col: "#86d6a6", bw: false },
+        fuji_eterna:       { code: "FUJI ETERNA 250D", shortCode: "ETERNA 250D", iso: "250", col: "#84c9b8", bw: false },
+        fuji_velvia:       { code: "FUJICHROME RVP 50", shortCode: "VELVIA 50", iso: "E-6", col: "#a5e8c2", bw: false },
+        fuji_provia:       { code: "FUJICHROME RDP III", shortCode: "PROVIA 100F", iso: "E-6", col: "#a5e8c2", bw: false },
+        fuji_proneghi:     { code: "FUJIFILM PRO NEG HI", shortCode: "PRO NEG HI", iso: "400", col: "#86d6a6", bw: false },
+        cinestill_800t:    { code: "CINESTILL 800T · 5219", shortCode: "CINESTILL 800T", iso: "800T", col: "#ff7a3d", bw: false },
+        cinestill_400d:    { code: "CINESTILL 400D", shortCode: "CINESTILL 400D", iso: "400D", col: "#f59b42", bw: false },
+        cinestill_50d:     { code: "CINESTILL 50D", shortCode: "CINESTILL 50D", iso: "50D", col: "#f5aa48", bw: false },
+        agfa_vista200:     { code: "AGFAPHOTO VISTA 200", shortCode: "AGFA VISTA 200", iso: "200", col: "#f0864a", bw: false },
+        agfa_ultra100:     { code: "AGFA ULTRA 100", shortCode: "AGFA ULTRA 100", iso: "100", col: "#f0864a", bw: false },
+        lomo_400:          { code: "LOMOGRAPHY CN 400", shortCode: "LOMO 400", iso: "400", col: "#f2a944", bw: false },
+        lomo_800:          { code: "LOMOGRAPHY CN 800", shortCode: "LOMO 800", iso: "800", col: "#f2a944", bw: false },
+        lomo_metropolis:   { code: "LOMOCHROME METROPOLIS", shortCode: "METROPOLIS", iso: "400", col: "#c9c49d", bw: false },
+        lomo_purple:       { code: "LOMOCHROME PURPLE", shortCode: "LOMO PURPLE", iso: "400", col: "#d694f5", bw: false },
+        kodak_funsaver:    { code: "KODAK 800 · FUNSAVER", shortCode: "FUNSAVER 800", iso: "800", col: "#f0a030", bw: false },
+        fuji_acros:        { code: "FUJIFILM ACROS 100 II", shortCode: "ACROS 100", iso: "100", col: "#dde1e6", bw: true },
+        kodak_trix:        { code: "KODAK 400TX", shortCode: "TRI-X 400", iso: "400", col: "#e2e4e8", bw: true },
+        ilford_hp5:        { code: "ILFORD HP5 PLUS 400", shortCode: "HP5 PLUS", iso: "400", col: "#e2e4e8", bw: true },
+        kodak_doublex:     { code: "KODAK 5222 · XX", shortCode: "DOUBLE-X 5222", iso: "250", col: "#e2e4e8", bw: true },
+        ilford_delta3200:  { code: "ILFORD DELTA 3200", shortCode: "DELTA 3200", iso: "3200", col: "#e2e4e8", bw: true },
+        kodak_tmax400:     { code: "KODAK 400TMY-2", shortCode: "T-MAX 400", iso: "400", col: "#e2e4e8", bw: true },
+        leica_mono:        { code: "LEICA MONOCHROM", shortCode: "MONOCHROM", iso: "160", col: "#e2e4e8", bw: true },
+        pro_kodak2383:     { code: "KODAK 2383 · PRINT", shortCode: "KODAK 2383", iso: "D65", col: "#f0a43b", bw: false }
+      };
+      if (map[pid]) return map[pid];
+      const p = PRESETS.find(x => x.id === pid);
+      if (p && p.id !== "goc") {
+        return { code: "PHONG LAB · " + p.name.toUpperCase(), shortCode: p.name.toUpperCase(), iso: "400", col: "#e89a3c", bw: p.cat === "bw" };
+      }
+      return { code: "KODAK PORTRA 400", shortCode: "PHONG 400", iso: "400", col: "#e89a3c", bw: false };
+    }
+
+    // VIP 5: Authentic Film Lab Border Renderer (14 Real Lab Styles + Zero Distortion + Auto Film Stock Rebate + Quartz Date)
+    function roundRectPath(ctx, x, y, w, h, r) {
+      const rr = Math.min(r, w * 0.5, h * 0.5);
+      ctx.beginPath();
+      ctx.moveTo(x + rr, y);
+      ctx.lineTo(x + w - rr, y);
+      ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
+      ctx.lineTo(x + w, y + h - rr);
+      ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+      ctx.lineTo(x + rr, y + h);
+      ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
+      ctx.lineTo(x, y + rr);
+      ctx.quadraticCurveTo(x, y, x + rr, y);
+      ctx.closePath();
+    }
+
+    function drawPhotoInGate(ctx, inner, x, y, bw, bh, cornerR, coverMode = false, yBias = 0.42) {
+      ctx.save();
+      roundRectPath(ctx, x, y, bw, bh, cornerR);
+      ctx.clip();
+      const iw = inner.width, ih = inner.height;
+      const sc = coverMode ? Math.max(bw / iw, bh / ih) : Math.min(bw / iw, bh / ih);
+      const dw = iw * sc, dh = ih * sc;
+      const dx = x + (bw - dw) * 0.5;
+      const dy = y + (bh - dh) * (coverMode ? yBias : 0.5);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(inner, dx, dy, dw, dh);
+      ctx.restore();
+    }
+
+    function drawQuartzDate(ctx, rightX, bottomY, refW, stamp) {
+      ctx.save();
+      const fs = Math.max(11, Math.round(refW * 0.043));
+      ctx.font = `700 ${fs}px "Courier New", monospace`;
+      ctx.textAlign = "right";
+      ctx.textBaseline = "alphabetic";
+      // 3-layer authentic Contax T2 / Olympus Mju II glowing LED date burn into red-orange emulsion
+      ctx.shadowColor = "rgba(255, 38, 0, 0.85)";
+      ctx.shadowBlur = Math.max(4, refW * 0.020);
+      ctx.fillStyle = "rgba(255, 72, 12, 0.78)";
+      ctx.fillText(stamp, rightX, bottomY);
+      ctx.shadowColor = "rgba(255, 118, 18, 0.95)";
+      ctx.shadowBlur = Math.max(2, refW * 0.008);
+      ctx.fillStyle = "#ff8f28";
+      ctx.fillText(stamp, rightX, bottomY);
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = "#ffd18c";
+      ctx.globalAlpha = 0.72;
+      ctx.fillText(stamp, rightX, bottomY);
+      ctx.restore();
+    }
+
+    function drawRebateDust(ctx, w, h, seedInit = 9173) {
+      if (w < 140) return;
+      ctx.save();
+      let s = seedInit;
+      const next = () => { s = (s * 1664525 + 1013904223) | 0; return (s >>> 8) / 16777216; };
+      for (let i = 0; i < 65; i++) {
+        const px = next() * w, py = next() * h;
+        const rad = Math.max(0.6, next() * w * 0.0018);
+        ctx.fillStyle = next() > 0.4 ? `rgba(255,248,236,${(0.03 + next() * 0.08).toFixed(3)})` : `rgba(200,145,95,${(0.03 + next() * 0.05).toFixed(3)})`;
+        ctx.beginPath(); ctx.arc(px, py, rad, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    function drawDXBarcode(ctx, x, y, length, thick, vertical, color) {
+      ctx.save();
+      ctx.fillStyle = color;
+      ctx.globalAlpha = 0.76;
+      const bits = [1,0,1,1,0,1,0,0,1,1,0,1,0,1,1,0,1];
+      const step = length / bits.length;
+      for (let i = 0; i < bits.length; i++) {
+        if (!bits[i]) continue;
+        if (vertical) ctx.fillRect(x, y + i * step, thick, Math.max(1, step * 0.72));
+        else ctx.fillRect(x + i * step, y, Math.max(1, step * 0.72), thick);
+      }
+      ctx.restore();
+    }
+
+    function drawSprocketHole(ctx, x, y, hw, hh, backlit) {
+      const r = Math.min(hw, hh) * 0.24;
+      ctx.save();
+      if (backlit) {
+        // Subtle warm optical halation around backlit scanner hole
+        ctx.shadowColor = "rgba(255, 240, 215, 0.28)";
+        ctx.shadowBlur = Math.max(1.5, hw * 0.14);
+        roundRectPath(ctx, x, y, hw, hh, r);
+        ctx.fillStyle = "#ece9e2";
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        // Subtle beveled inner dark rim
+        ctx.strokeStyle = "rgba(0,0,0,0.42)";
+        ctx.lineWidth = Math.max(0.8, hw * 0.045);
+        roundRectPath(ctx, x + 0.5, y + 0.5, hw - 1, hh - 1, r);
+        ctx.stroke();
+      } else {
+        roundRectPath(ctx, x, y, hw, hh, r);
+        ctx.fillStyle = "#19191d";
+        ctx.fill();
+        ctx.strokeStyle = "rgba(255,255,255,0.08)";
+        ctx.lineWidth = Math.max(0.7, hw * 0.035);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    function drawFiledBlackBorder(ctx, x, y, bw, bh, thick, irregular = true) {
+      ctx.save();
+      ctx.fillStyle = "#0b0b0d";
+      const ox = x - thick, oy = y - thick, ow = bw + thick * 2, oh = bh + thick * 2;
+      if (!irregular || bw < 140) {
+        roundRectPath(ctx, ox, oy, ow, oh, Math.max(1.5, thick * 0.18));
+        ctx.fill();
+      } else {
+        // Organic hand-filed Noritsu / Hasselblad negative carrier edge
+        const amp = Math.max(0.8, thick * 0.14);
+        const steps = 28;
+        ctx.beginPath();
+        for (let i = 0; i <= steps; i++) {
+          const t = i / steps;
+          const j = Math.sin(i * 3.7) * amp + Math.cos(i * 7.3) * amp * 0.45;
+          const px = ox + t * ow, py = oy + j;
+          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        for (let i = 1; i <= steps; i++) {
+          const t = i / steps;
+          const j = Math.sin(i * 4.3 + 1.2) * amp + Math.cos(i * 8.1) * amp * 0.45;
+          ctx.lineTo(ox + ow + j, oy + t * oh);
+        }
+        for (let i = 1; i <= steps; i++) {
+          const t = 1 - i / steps;
+          const j = Math.sin(i * 3.1 + 2.4) * amp + Math.cos(i * 6.9) * amp * 0.45;
+          ctx.lineTo(ox + t * ow, oy + oh + j);
+        }
+        for (let i = 1; i < steps; i++) {
+          const t = 1 - i / steps;
+          const j = Math.sin(i * 4.9 + 0.7) * amp + Math.cos(i * 7.7) * amp * 0.45;
+          ctx.lineTo(ox + j, oy + t * oh);
+        }
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
     function applyVipFrame(ctx, w, h, st) {
-      if (!st.vipFrame || st.vipFrame === "none") return;
+      const f = st.vipFrame || "none";
+      const wantDate = !!(st.frameDateStamp || f === "date");
+      if (f === "none" && !wantDate) return;
       ctx.save();
       const now = new Date();
       const yy = String(now.getFullYear()).slice(-2);
       const mm = String(now.getMonth() + 1).padStart(2, "0");
       const dd = String(now.getDate()).padStart(2, "0");
+      const monNames = ["JAN","FEB","MAR","APR","MAY","JUN","JUL","AUG","SEP","OCT","NOV","DEC"];
       const stamp = `'${yy} ${mm} ${dd}`;
+      const stock = getFilmStockMeta(st);
+      const fnum = String(st.frameNum || 14).padStart(2, "0");
+      const prevFnum = String(Math.max(1, (st.frameNum || 14) - 1)).padStart(2, "0");
+      const nextFnum = String(Math.min(36, (st.frameNum || 14) + 1)).padStart(2, "0");
 
-      if (st.vipFrame === "date") {
-        ctx.font = `700 ${Math.max(18, Math.round(w * 0.042))}px "Courier New", monospace`;
-        ctx.textAlign = "right";
-        ctx.shadowColor = "rgba(255,95,20,0.95)";
-        ctx.shadowBlur = 10;
-        ctx.fillStyle = "#ff8a2b";
-        ctx.fillText(stamp, w - w * 0.055, h - h * 0.045);
-      } else if (st.vipFrame === "polaroid" || st.vipFrame === "leica") {
-        const pad = Math.round(w * 0.05);
-        const bot = Math.round(h * (st.vipFrame === "polaroid" ? 0.14 : 0.11));
+      // Track exposed photo rectangle so Quartz Date lands cleanly inside the photo corner!
+      let photoRect = { x: 0, y: 0, w, h };
+
+      const cloneSource = () => {
         const inner = document.createElement("canvas");
         inner.width = w; inner.height = h;
         inner.getContext("2d").drawImage(ctx.canvas, 0, 0);
+        return inner;
+      };
+
+      if (f === "lab_35mm_light" || f === "lab_35mm_dark" || f === "lab_35mm_burn") {
+        const backlit = f !== "lab_35mm_dark";
+        const isBurn = f === "lab_35mm_burn";
+        const inner = cloneSource();
+        const side = Math.round(w * 0.105);
+        // Uniform scale keeps 100% original face proportions (zero stretch!)
+        const pw = w - side * 2;
+        const ph = Math.min(h - Math.round(h * 0.075), Math.round(pw * (h / w)));
+        const px = side;
+        const py = Math.round((h - ph) * 0.5);
+        photoRect = { x: px, y: py, w: pw, h: ph };
+
+        // Authentic dark negative acetate base (warm dark amber-black for color film, cool black for B&W)
+        ctx.fillStyle = stock.bw ? "#0b0c0e" : "#110e0b";
+        ctx.fillRect(0, 0, w, h);
+        // Subtle adjacent film frames hint at very top & bottom (like a real cut negative strip!)
+        const gap = Math.max(4, Math.round(h * 0.012));
+        if (py > gap + 4) {
+          ctx.fillStyle = "rgba(255,245,230,0.035)";
+          ctx.fillRect(px, 0, pw, py - gap);
+          ctx.fillRect(px, py + ph + gap, pw, h - (py + ph + gap));
+        }
+
+        // Draw photo inside micro-rounded camera film gate
+        drawPhotoInGate(ctx, inner, px, py, pw, ph, Math.max(2, Math.round(w * 0.006)), false);
+        // Delicate soft dark optical gate rim
+        ctx.strokeStyle = "rgba(0,0,0,0.65)";
+        ctx.lineWidth = Math.max(1, w * 0.0025);
+        roundRectPath(ctx, px, py, pw, ph, Math.max(2, Math.round(w * 0.006)));
+        ctx.stroke();
+
+        // First-frame "00A" Lab Light-Leak Burn sweeping in organically from left sprockets!
+        if (isBurn) {
+          ctx.save();
+          roundRectPath(ctx, px, py, pw, ph, Math.max(2, Math.round(w * 0.006)));
+          ctx.clip();
+          const g1 = ctx.createLinearGradient(px, py, px + pw * 0.36, py + ph * 0.08);
+          g1.addColorStop(0, "rgba(255, 58, 12, 0.92)");
+          g1.addColorStop(0.28, "rgba(255, 118, 22, 0.72)");
+          g1.addColorStop(0.62, "rgba(255, 178, 54, 0.28)");
+          g1.addColorStop(1, "rgba(255, 178, 54, 0)");
+          ctx.globalCompositeOperation = "screen";
+          ctx.fillStyle = g1;
+          ctx.fillRect(px, py, pw * 0.42, ph);
+          const g2 = ctx.createRadialGradient(px, py + ph * 0.26, pw * 0.02, px + pw * 0.08, py + ph * 0.32, pw * 0.32);
+          g2.addColorStop(0, "rgba(255, 224, 150, 0.78)");
+          g2.addColorStop(0.45, "rgba(255, 78, 18, 0.45)");
+          g2.addColorStop(1, "rgba(255, 40, 0, 0)");
+          ctx.fillStyle = g2;
+          ctx.fillRect(px, py, pw * 0.45, ph);
+          ctx.restore();
+        }
+
+        // Authentic KS-1870 rounded 35mm sprocket perforations (8 holes down each rail)
+        const holes = 8;
+        const pitch = h / holes;
+        const holeW = Math.round(side * 0.44);
+        const holeH = Math.round(pitch * 0.50);
+        const leftHX = Math.round(side * 0.16);
+        const rightHX = w - side + Math.round(side * 0.40);
+        for (let i = 0; i < holes; i++) {
+          const hy = Math.round(i * pitch + (pitch - holeH) * 0.5);
+          drawSprocketHole(ctx, leftHX, hy, holeW, holeH, backlit);
+          drawSprocketHole(ctx, rightHX, hy, holeW, holeH, backlit);
+        }
+
+        // Latent-image glowing film rebate edge markings (auto-synced to active film stock!)
+        if (w >= 140) {
+          const fs = Math.max(8, Math.round(side * 0.24));
+          ctx.font = `700 ${fs}px "Courier New", monospace`;
+          ctx.fillStyle = stock.col;
+          ctx.shadowColor = stock.col;
+          ctx.shadowBlur = Math.max(2, side * 0.07);
+          ctx.textBaseline = "middle";
+
+          // Left rail text (between sprockets & gate)
+          const leftTxtX = Math.round(side * 0.80);
+          ctx.save();
+          ctx.translate(leftTxtX, h * 0.5);
+          ctx.rotate(-Math.PI * 0.5);
+          ctx.textAlign = "center";
+          ctx.fillText(`${stock.code}     ${isBurn ? "00" : fnum}A     ${stock.code}`, 0, 0);
+          ctx.restore();
+
+          // Right rail frame numbers + triangles + DX edge barcode
+          const rightTxtX = w - side + Math.round(side * 0.20);
+          ctx.save();
+          ctx.translate(rightTxtX, h * 0.5);
+          ctx.rotate(Math.PI * 0.5);
+          ctx.textAlign = "center";
+          const fnText = isBurn ? "▶ 00      00A      01 ▶" : `▶ ${prevFnum}A      ${fnum}      ${fnum}A ▶`;
+          ctx.fillText(fnText, 0, 0);
+          ctx.restore();
+          ctx.shadowBlur = 0;
+
+          drawDXBarcode(ctx, leftTxtX - Math.max(2, fs * 0.28), py + ph * 0.06, ph * 0.13, Math.max(2, side * 0.055), true, stock.col);
+          drawDXBarcode(ctx, rightTxtX - Math.max(1, fs * 0.24), py + ph * 0.80, ph * 0.13, Math.max(2, side * 0.055), true, stock.col);
+        }
+        drawRebateDust(ctx, w, h, 3501);
+
+      } else if (f === "lab_35mm_horiz") {
+        // Horizontal Cinema 35mm strip (sprockets along TOP & BOTTOM!)
+        const inner = cloneSource();
+        const tb = Math.round(h * 0.115);
+        const ph = h - tb * 2;
+        const pw = Math.min(w - Math.round(w * 0.05), Math.round(ph * (w / h)));
+        const px = Math.round((w - pw) * 0.5);
+        const py = tb;
+        photoRect = { x: px, y: py, w: pw, h: ph };
+
+        ctx.fillStyle = stock.bw ? "#0b0c0e" : "#110e0b";
+        ctx.fillRect(0, 0, w, h);
+        const gap = Math.max(4, Math.round(w * 0.012));
+        if (px > gap + 4) {
+          ctx.fillStyle = "rgba(255,245,230,0.035)";
+          ctx.fillRect(0, py, px - gap, ph);
+          ctx.fillRect(px + pw + gap, py, w - (px + pw + gap), ph);
+        }
+        drawPhotoInGate(ctx, inner, px, py, pw, ph, Math.max(2, Math.round(w * 0.006)), false);
+
+        const holes = 8;
+        const pitch = w / holes;
+        const holeW = Math.round(pitch * 0.48);
+        const holeH = Math.round(tb * 0.42);
+        const topHY = Math.round(tb * 0.16);
+        const botHY = h - tb + Math.round(tb * 0.42);
+        for (let i = 0; i < holes; i++) {
+          const hx = Math.round(i * pitch + (pitch - holeW) * 0.5);
+          drawSprocketHole(ctx, hx, topHY, holeW, holeH, true);
+          drawSprocketHole(ctx, hx, botHY, holeW, holeH, true);
+        }
+        if (w >= 140) {
+          const fs = Math.max(8, Math.round(tb * 0.165));
+          ctx.font = `700 ${fs}px "Courier New", monospace`;
+          ctx.fillStyle = stock.col;
+          ctx.shadowColor = stock.col;
+          ctx.shadowBlur = Math.max(2, tb * 0.06);
+          ctx.textBaseline = "middle";
+          ctx.textAlign = "left";
+          ctx.fillText(`${stock.code} · ISO ${stock.iso}`, px, Math.round(tb * 0.78));
+          ctx.textAlign = "right";
+          ctx.fillText(`▲ ${fnum}A`, px + pw, Math.round(tb * 0.78));
+          ctx.textAlign = "left";
+          ctx.fillText(`◀ ${fnum}   ${fnum}A ▶`, px, h - tb + Math.round(tb * 0.22));
+          ctx.textAlign = "right";
+          ctx.fillText(`PHONG LAB · ${nextFnum}`, px + pw, h - tb + Math.round(tb * 0.22));
+          ctx.shadowBlur = 0;
+          drawDXBarcode(ctx, px + pw * 0.48, h - tb + Math.round(tb * 0.175), pw * 0.11, Math.max(2, tb * 0.045), false, stock.col);
+        }
+        drawRebateDust(ctx, w, h, 3502);
+
+      } else if (f === "lab_black_carrier") {
+        // Noritsu / Fuji Frontier Filed Full-Frame Black Negative Border + Clean White Scan Margin
+        const inner = cloneSource();
+        const outerX = Math.round(w * 0.042);
+        const outerY = Math.round(h * 0.042);
+        const blackT = Math.max(4, Math.round(Math.min(w, h) * 0.026));
+        const px = outerX + blackT;
+        const py = outerY + blackT;
+        const pw = w - px * 2;
+        const ph = h - py * 2;
+        photoRect = { x: px, y: py, w: pw, h: ph };
+
         ctx.fillStyle = "#f7f6f2";
         ctx.fillRect(0, 0, w, h);
-        ctx.drawImage(inner, pad, pad, w - pad * 2, h - pad - bot);
-        if (st.vipFrame === "polaroid") {
-          ctx.fillStyle = "#444";
-          ctx.font = `600 ${Math.max(15, Math.round(w * 0.032))}px -apple-system, sans-serif`;
-          ctx.textAlign = "center";
-          ctx.fillText("PHONG  ·  " + stamp, w * 0.5, h - bot * 0.42);
-        } else {
-          // Leica-style clean white studio border with red dot & EXIF
-          ctx.fillStyle = "#e11d48";
-          ctx.beginPath(); ctx.arc(pad + 10, h - bot * 0.5, 7, 0, Math.PI * 2); ctx.fill();
-          ctx.fillStyle = "#18181b";
-          ctx.font = `700 ${Math.max(13, Math.round(w * 0.028))}px -apple-system, sans-serif`;
-          ctx.textAlign = "left";
-          ctx.fillText("PHONG PRO", pad + 24, h - bot * 0.5 + 5);
-          ctx.fillStyle = "#71717a";
-          ctx.font = `500 ${Math.max(11, Math.round(w * 0.022))}px "Courier New", monospace`;
-          ctx.textAlign = "right";
-          ctx.fillText("35mm  f/1.4  1/250s  ISO 100", w - pad, h - bot * 0.5 + 4);
-        }
-      } else if (st.vipFrame === "film35") {
-        const side = Math.round(w * 0.07);
-        const inner = document.createElement("canvas");
-        inner.width = w; inner.height = h;
-        inner.getContext("2d").drawImage(ctx.canvas, 0, 0);
-        ctx.fillStyle = "#0a0a0c";
+        drawFiledBlackBorder(ctx, px, py, pw, ph, blackT, true);
+        drawPhotoInGate(ctx, inner, px, py, pw, ph, Math.max(1, Math.round(w * 0.0025)), false);
+        // Subtle soft darkroom edge transition
+        ctx.strokeStyle = "rgba(10,10,12,0.55)";
+        ctx.lineWidth = Math.max(1, w * 0.002);
+        ctx.strokeRect(px, py, pw, ph);
+
+      } else if (f === "lab_120_medium") {
+        // Hasselblad / Mamiya 120 Medium Format Negative Scan (NO sprockets + iconic twin Hasselblad V-notches!)
+        const inner = cloneSource();
+        const side = Math.round(w * 0.090);
+        const pw = w - side * 2;
+        const ph = Math.min(h - Math.round(h * 0.085), Math.round(pw * (h / w)));
+        const px = side;
+        const py = Math.round((h - ph) * 0.5);
+        photoRect = { x: px, y: py, w: pw, h: ph };
+
+        ctx.fillStyle = stock.bw ? "#0a0b0d" : "#0e0c0a";
         ctx.fillRect(0, 0, w, h);
-        ctx.drawImage(inner, side, 0, w - side * 2, h);
-        // Sprocket holes on left & right
-        ctx.fillStyle = "#24242b";
-        const holeW = Math.round(side * 0.48), holeH = Math.round(h * 0.042);
-        for (let y = 18; y < h - holeH; y += holeH + 22) {
-          ctx.fillRect(Math.round(side * 0.26), y, holeW, holeH);
-          ctx.fillRect(w - side + Math.round(side * 0.26), y, holeW, holeH);
+        drawPhotoInGate(ctx, inner, px, py, pw, ph, Math.max(1.5, w * 0.004), false);
+
+        // Iconic Hasselblad A12 film-back twin V-notches on upper-left gate edge!
+        const nSz = Math.max(2.5, w * 0.0085);
+        const ny1 = py + ph * 0.14, ny2 = ny1 + nSz * 1.9;
+        ctx.fillStyle = stock.bw ? "#0a0b0d" : "#0e0c0a";
+        ctx.beginPath();
+        ctx.moveTo(px - 1, ny1 - nSz * 0.65); ctx.lineTo(px + nSz * 0.85, ny1); ctx.lineTo(px - 1, ny1 + nSz * 0.65);
+        ctx.moveTo(px - 1, ny2 - nSz * 0.65); ctx.lineTo(px + nSz * 0.85, ny2); ctx.lineTo(px - 1, ny2 + nSz * 0.65);
+        ctx.closePath();
+        ctx.fill();
+
+        if (w >= 140) {
+          const fs = Math.max(9, Math.round(side * 0.25));
+          ctx.font = `700 ${fs}px "Courier New", monospace`;
+          ctx.fillStyle = stock.col;
+          ctx.shadowColor = stock.col;
+          ctx.shadowBlur = Math.max(2, side * 0.08);
+          ctx.textBaseline = "middle";
+
+          ctx.save();
+          ctx.translate(side * 0.48, h * 0.5);
+          ctx.rotate(-Math.PI * 0.5);
+          ctx.textAlign = "center";
+          ctx.fillText(`${stock.code}    •    120    •    SAFETY FILM`, 0, 0);
+          ctx.restore();
+
+          ctx.save();
+          ctx.translate(w - side * 0.48, h * 0.5);
+          ctx.rotate(Math.PI * 0.5);
+          ctx.textAlign = "center";
+          const mNum = Math.max(1, Math.min(12, ((st.frameNum || 14) % 12) || 12));
+          ctx.fillText(`•   ${mNum}     ${mNum}A   •   6×7   •   ISO ${stock.iso}`, 0, 0);
+          ctx.restore();
+          ctx.shadowBlur = 0;
         }
-        ctx.fillStyle = "#f5a623";
-        ctx.font = `700 ${Math.max(11, Math.round(w * 0.02))}px monospace`;
-        ctx.textAlign = "right";
-        ctx.fillText("KODAK 400 · " + stamp, w - side - 10, h - 14);
+        drawRebateDust(ctx, w, h, 1201);
+
+      } else if (f === "lab_contact") {
+        // Darkroom Contact Sheet Proof Strip + Authentic Magnum Red Chinagraph Pencil Mark!
+        const inner = cloneSource();
+        const tb = Math.round(h * 0.125);
+        const lr = Math.round(w * 0.055);
+        const ph = h - tb * 2;
+        const pw = Math.min(w - lr * 2, Math.round(ph * (w / h)));
+        const px = Math.round((w - pw) * 0.5);
+        const py = tb;
+        photoRect = { x: px, y: py, w: pw, h: ph };
+
+        ctx.fillStyle = "#08080a";
+        ctx.fillRect(0, 0, w, h);
+        // Subtle glossy silver paper border lines showing contact-sheet grid
+        ctx.strokeStyle = "rgba(255,255,255,0.12)";
+        ctx.lineWidth = Math.max(1, w * 0.0018);
+        ctx.strokeRect(px - 3, py - 3, pw + 6, ph + 6);
+        drawPhotoInGate(ctx, inner, px, py, pw, ph, Math.max(1.5, w * 0.004), false);
+
+        const holes = 7;
+        const pitch = w / holes;
+        const holeW = Math.round(pitch * 0.46), holeH = Math.round(tb * 0.36);
+        for (let i = 0; i < holes; i++) {
+          const hx = Math.round(i * pitch + (pitch - holeW) * 0.5);
+          drawSprocketHole(ctx, hx, Math.round(tb * 0.16), holeW, holeH, true);
+          drawSprocketHole(ctx, hx, h - tb + Math.round(tb * 0.48), holeW, holeH, true);
+        }
+        if (w >= 140) {
+          const fs = Math.max(8, Math.round(tb * 0.145));
+          ctx.font = `700 ${fs}px "Courier New", monospace`;
+          ctx.fillStyle = "rgba(236, 236, 240, 0.85)";
+          ctx.textBaseline = "middle";
+          ctx.textAlign = "left";
+          ctx.fillText(`PROOF #${fnum}A · ${stock.shortCode}`, px, Math.round(tb * 0.76));
+          ctx.textAlign = "right";
+          ctx.fillText(`f/2.8 · 1/125s`, px + pw, Math.round(tb * 0.76));
+          ctx.textAlign = "center";
+          ctx.fillStyle = "rgba(230, 224, 210, 0.75)";
+          ctx.fillText(`◀ ${prevFnum}A     [ ${fnum}A ]     ${nextFnum}A ▶`, w * 0.5, h - tb + Math.round(tb * 0.24));
+
+          // Authentic Red Chinagraph (Grease Pencil) photographer selection crop corners!
+          ctx.strokeStyle = "rgba(235, 42, 42, 0.88)";
+          ctx.lineWidth = Math.max(2, w * 0.0065);
+          ctx.lineCap = "round";
+          const mk = Math.round(Math.min(pw, ph) * 0.075);
+          const mPad = Math.max(4, Math.round(w * 0.012));
+          ctx.beginPath();
+          // Top-left & Bottom-right grease-pencil selection brackets
+          ctx.moveTo(px - mPad, py + mk); ctx.lineTo(px - mPad - 1, py - mPad + 1); ctx.lineTo(px + mk, py - mPad - 1);
+          ctx.moveTo(px + pw - mk, py + ph + mPad + 1); ctx.lineTo(px + pw + mPad + 1, py + ph + mPad - 1); ctx.lineTo(px + pw + mPad, py + ph - mk);
+          ctx.stroke();
+        }
+        drawRebateDust(ctx, w, h, 7701);
+
+      } else if (f === "lab_darkroom") {
+        // Archival Cotton Darkroom Print + Sloppy Hand-Filed Black Easel Border
+        const inner = cloneSource();
+        const side = Math.round(w * 0.072);
+        const top = Math.round(h * 0.068);
+        const bot = Math.round(h * 0.125);
+        const blackT = Math.max(3, Math.round(Math.min(w, h) * 0.016));
+        const px = side + blackT;
+        const py = top + blackT;
+        const pw = w - px * 2;
+        const ph = h - top - bot - blackT * 2;
+        photoRect = { x: px, y: py, w: pw, h: ph };
+
+        ctx.fillStyle = "#f2eee4";
+        ctx.fillRect(0, 0, w, h);
+        drawFiledBlackBorder(ctx, px, py, pw, ph, blackT, true);
+        drawPhotoInGate(ctx, inner, px, py, pw, ph, 1, true, 0.42);
+        if (w >= 140) {
+          const fs = Math.max(9, Math.round(w * 0.020));
+          ctx.font = `600 ${fs}px "Courier New", monospace`;
+          ctx.fillStyle = "#52504a";
+          ctx.textAlign = "left";
+          ctx.fillText(`${stock.code}  ·  #${fnum}A`, side, h - bot * 0.44);
+          ctx.textAlign = "right";
+          ctx.fillStyle = "#8a857b";
+          ctx.fillText(`PHONG DARKROOM · '${yy}`, w - side, h - bot * 0.44);
+        }
+
+      } else if (f === "lab_print_white") {
+        // Classic Fujicolor / Kodak 4x6 Glossy White Lab Print Border
+        const inner = cloneSource();
+        const padX = Math.round(w * 0.056);
+        const padY = Math.round(h * 0.056);
+        const px = padX, py = padY, pw = w - padX * 2, ph = h - padY * 2;
+        photoRect = { x: px, y: py, w: pw, h: ph };
+
+        ctx.fillStyle = "#faf9f5";
+        ctx.fillRect(0, 0, w, h);
+        // Subtle recessed photographic emulsion edge shadow
+        ctx.fillStyle = "rgba(0,0,0,0.08)";
+        ctx.fillRect(px - 1, py - 1, pw + 2, ph + 2);
+        drawPhotoInGate(ctx, inner, px, py, pw, ph, 0, false);
+        if (w >= 140) {
+          const fs = Math.max(8, Math.round(w * 0.017));
+          ctx.font = `500 ${fs}px "Courier New", monospace`;
+          ctx.fillStyle = "rgba(110, 108, 102, 0.78)";
+          ctx.textAlign = "right";
+          ctx.fillText(`FRONTIER LAB · ${stock.shortCode} · ${fnum}A · '${yy}.${mm}.${dd}`, w - padX, h - padY * 0.36);
+        }
+
+      } else if (f === "lab_slide") {
+        // Vintage 35mm Cardboard Slide Mount (Kodachrome / Fujichrome E-6)
+        const inner = cloneSource();
+        const padX = Math.round(w * 0.11);
+        const top = Math.round(h * 0.125);
+        const bot = Math.round(h * 0.145);
+        const px = padX, py = top, pw = w - padX * 2, ph = h - top - bot;
+        photoRect = { x: px, y: py, w: pw, h: ph };
+
+        // Matte warm archival cardboard mount
+        ctx.fillStyle = "#ebe6d9";
+        ctx.fillRect(0, 0, w, h);
+        // Embossed outer mount ridge
+        ctx.strokeStyle = "rgba(120,110,95,0.22)";
+        ctx.lineWidth = Math.max(1.5, w * 0.004);
+        roundRectPath(ctx, w * 0.032, h * 0.028, w * 0.936, h * 0.944, Math.max(6, w * 0.018));
+        ctx.stroke();
+
+        // Deep beveled inner window shadow
+        const winR = Math.max(6, Math.round(w * 0.024));
+        ctx.save();
+        roundRectPath(ctx, px - 2, py - 2, pw + 4, ph + 4, winR + 1);
+        ctx.fillStyle = "rgba(35,30,25,0.38)";
+        ctx.fill();
+        ctx.restore();
+        drawPhotoInGate(ctx, inner, px, py, pw, ph, winR, true, 0.42);
+        ctx.strokeStyle = "rgba(0,0,0,0.45)";
+        ctx.lineWidth = Math.max(1.5, w * 0.0035);
+        roundRectPath(ctx, px, py, pw, ph, winR);
+        ctx.stroke();
+
+        if (w >= 140) {
+          const isFuji = st.preset && st.preset.startsWith("fuji");
+          const brandTxt = isFuji ? "FUJICHROME" : "KODACHROME";
+          const brandCol = isFuji ? "#15803d" : "#c8232c";
+          ctx.font = `800 ${Math.max(10, Math.round(w * 0.027))}px -apple-system, sans-serif`;
+          ctx.fillStyle = brandCol;
+          ctx.textAlign = "left";
+          ctx.fillText(brandTxt, padX, top * 0.58);
+          ctx.font = `600 ${Math.max(8, Math.round(w * 0.018))}px "Courier New", monospace`;
+          ctx.fillStyle = "#6b655b";
+          ctx.textAlign = "right";
+          ctx.fillText("COLOR SLIDE · E-6", w - padX, top * 0.57);
+
+          ctx.fillStyle = "#57524a";
+          ctx.textAlign = "left";
+          ctx.fillText(`${monNames[now.getMonth()]} '${yy}   ·   ${stock.shortCode}`, padX, h - bot * 0.44);
+          ctx.fillStyle = brandCol;
+          ctx.font = `700 ${Math.max(10, Math.round(w * 0.024))}px "Courier New", monospace`;
+          ctx.textAlign = "right";
+          ctx.fillText(fnum, w - padX, h - bot * 0.42);
+        }
+
+      } else if (f === "polaroid" || f === "instax" || f === "leica") {
+        const inner = cloneSource();
+        const isPola = f === "polaroid";
+        const isInstax = f === "instax";
+        const pad = Math.round(w * (isInstax ? 0.068 : 0.055));
+        const topPad = Math.round(w * (isInstax ? 0.072 : 0.055));
+        const bot = Math.round(h * (isPola ? 0.175 : isInstax ? 0.165 : 0.115));
+        const px = pad, py = topPad, pw = w - pad * 2, ph = h - topPad - bot;
+        photoRect = { x: px, y: py, w: pw, h: ph };
+
+        ctx.fillStyle = isPola ? "#f4f2eb" : isInstax ? "#fcfcfa" : "#f7f6f2";
+        ctx.fillRect(0, 0, w, h);
+        // Realistic recessed inner pocket shadow for Polaroid & Instax
+        if (isPola || isInstax) {
+          ctx.fillStyle = "rgba(0,0,0,0.16)";
+          ctx.fillRect(px - 1.5, py - 1.5, pw + 3, ph + 3);
+        }
+        drawPhotoInGate(ctx, inner, px, py, pw, ph, isInstax ? Math.max(2, w * 0.005) : 0, true, 0.42);
+        if (isPola || isInstax) {
+          ctx.strokeStyle = "rgba(0,0,0,0.18)";
+          ctx.lineWidth = Math.max(1, w * 0.0022);
+          ctx.strokeRect(px, py, pw, ph);
+        }
+        if (w >= 140) {
+          if (isPola) {
+            ctx.fillStyle = "#3f3d38";
+            ctx.font = `600 ${Math.max(12, Math.round(w * 0.028))}px -apple-system, sans-serif`;
+            ctx.textAlign = "center";
+            ctx.fillText(`${stock.shortCode}  ·  ${stamp}`, w * 0.5, h - bot * 0.42);
+          } else if (isInstax) {
+            ctx.fillStyle = "#52525b";
+            ctx.font = `600 ${Math.max(11, Math.round(w * 0.024))}px "Courier New", monospace`;
+            ctx.textAlign = "center";
+            ctx.fillText(`INSTAX  ·  ${stock.shortCode}  ·  ${stamp}`, w * 0.5, h - bot * 0.44);
+          } else {
+            ctx.fillStyle = "#e11d48";
+            const dotR = Math.max(4, Math.round(w * 0.009));
+            ctx.beginPath(); ctx.arc(pad + dotR + 2, h - bot * 0.5, dotR, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = "#18181b";
+            ctx.font = `700 ${Math.max(11, Math.round(w * 0.026))}px -apple-system, sans-serif`;
+            ctx.textAlign = "left";
+            ctx.fillText("PHONG PRO", pad + dotR * 2 + 10, h - bot * 0.5 + dotR * 0.55);
+            ctx.fillStyle = "#71717a";
+            ctx.font = `500 ${Math.max(9, Math.round(w * 0.020))}px "Courier New", monospace`;
+            ctx.textAlign = "right";
+            ctx.fillText(`${stock.shortCode} · 35mm f/1.4`, w - pad, h - bot * 0.5 + dotR * 0.45);
+          }
+        }
+      }
+
+      // Draw Authentic Quartz Date Stamp inside bottom-right of exposed photo (works standalone OR combined with ANY Lab Film Border!)
+      if (wantDate) {
+        drawQuartzDate(
+          ctx,
+          photoRect.x + photoRect.w - Math.max(6, photoRect.w * 0.055),
+          photoRect.y + photoRect.h - Math.max(6, photoRect.h * 0.048),
+          photoRect.w,
+          stamp
+        );
       }
       ctx.restore();
     }
@@ -1990,13 +2628,14 @@
         fgMaskData = null;
         cachedFullMasks = null; cachedDraftMasks = null; cachedWarpKey = ""; cachedWarpData = null;
         presetThumbCache.clear();
+        frameThumbCache.clear();
         eraserStrokes = [];
         state.bgEnabled = false;
         setZoom(1, true);
         prepareBaseBitmap();
         render();
         syncFaceGuideUI();
-        if (activeTab === "presets" || activeTab === "cutout") renderPanel();
+        if (activeTab === "presets" || activeTab === "frames" || activeTab === "cutout") renderPanel();
         autoDetectFace(false);
         ensureSemanticMasks(false);
       };
@@ -3276,8 +3915,42 @@
     }
 
     const presetThumbCache = new Map();
+    const frameThumbCache = new Map();
     let presetCatsScrollLeft = 0;
     let presetStripScrollLeft = 0;
+    let frameStripScrollLeft = 0;
+
+    function renderFrameThumbs() {
+      if (!sourceImg) return;
+      let baseCanvas = null;
+      const getBaseCanvas = () => {
+        if (baseCanvas) return baseCanvas;
+        baseCanvas = document.createElement("canvas");
+        baseCanvas.width = 72; baseCanvas.height = 86;
+        const bctx = baseCanvas.getContext("2d");
+        const sw = sourceImg.naturalWidth || sourceImg.width;
+        const sh = sourceImg.naturalHeight || sourceImg.height;
+        const sc = Math.max(72 / sw, 86 / sh);
+        const dw = sw * sc, dh = sh * sc;
+        bctx.drawImage(sourceImg, (72 - dw) / 2, (86 - dh) / 2, dw, dh);
+        return baseCanvas;
+      };
+      document.querySelectorAll(".preset-thumb canvas[data-frame]").forEach(cv => {
+        const fid = cv.dataset.frame;
+        const ctx = cv.getContext("2d");
+        const cacheKey = `${fid}|${state.preset === "goc" ? "goc" : state.preset}`;
+        let cached = frameThumbCache.get(cacheKey);
+        if (!cached) {
+          ctx.clearRect(0, 0, 72, 86);
+          ctx.drawImage(getBaseCanvas(), 0, 0);
+          applyVipFrame(ctx, 72, 86, { ...state, vipFrame: fid, frameDateStamp: fid === "date" });
+          cached = ctx.getImageData(0, 0, 72, 86);
+          frameThumbCache.set(cacheKey, cached);
+        } else {
+          ctx.putImageData(cached, 0, 0);
+        }
+      });
+    }
 
     function renderPresetThumbs() {
       if (!sourceImg) return;
@@ -3375,6 +4048,56 @@
           ps.oninput = () => { state.presetStrength = Number(ps.value); document.getElementById("presetVal").textContent = state.presetStrength + "%"; renderFast(); };
           ps.onchange = () => { pushHistory(); render(); };
         }
+      } else if (activeTab === "frames") {
+        const curF = FILM_FRAMES.find(x => x.id === state.vipFrame) || FILM_FRAMES[0];
+        const stock = getFilmStockMeta(state);
+        const prevStrip = panel.querySelector(".presets-strip");
+        if (prevStrip) frameStripScrollLeft = prevStrip.scrollLeft;
+        const fnum = String(state.frameNum || 14).padStart(2, "0");
+        panel.innerHTML = `
+          <div class="slider-header">
+            <div style="display:flex;align-items:baseline;min-width:0;overflow:hidden;">
+              <span class="slider-title" style="flex:0 0 auto;">🎞 ${curF.label}</span>
+              <span class="preset-desc">· ${curF.id === "none" ? stock.code : curF.desc}</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:5px;flex:0 0 auto;">
+              <button class="frame-toggle ${state.frameDateStamp ? "active" : ""}" id="btnFrameDate">Ngày '26</button>
+              <button class="frame-toggle" id="btnFrameNum">#${fnum}A ↻</button>
+            </div>
+          </div>
+          <div class="presets-strip">
+            ${FILM_FRAMES.map(f => `
+              <div class="preset-card ${state.vipFrame === f.id ? "active" : ""}" data-framecard="${f.id}">
+                <div class="preset-thumb">
+                  <canvas width="72" height="86" data-frame="${f.id}"></canvas>
+                  ${f.id !== "none" ? `<span class="preset-tag ${f.tc || ""}">${f.tag}</span>` : ""}
+                  <span class="preset-name">${f.label}</span>
+                </div>
+              </div>
+            `).join("")}
+          </div>
+        `;
+        const newStrip = panel.querySelector(".presets-strip");
+        if (newStrip) newStrip.scrollLeft = frameStripScrollLeft;
+        renderFrameThumbs();
+        panel.querySelectorAll("[data-framecard]").forEach(el => el.onclick = () => {
+          if (newStrip) frameStripScrollLeft = newStrip.scrollLeft;
+          state.vipFrame = el.dataset.framecard;
+          pushHistory(); render(); renderPanel();
+        });
+        document.getElementById("btnFrameDate").onclick = () => {
+          if (newStrip) frameStripScrollLeft = newStrip.scrollLeft;
+          state.frameDateStamp = !state.frameDateStamp;
+          pushHistory(); render(); renderPanel();
+        };
+        document.getElementById("btnFrameNum").onclick = () => {
+          if (newStrip) frameStripScrollLeft = newStrip.scrollLeft;
+          const seq = [1, 4, 7, 12, 14, 18, 24, 27, 32, 36];
+          const curIdx = seq.indexOf(state.frameNum);
+          state.frameNum = seq[(curIdx + 1) % seq.length];
+          pushHistory(); render(); renderPanel();
+          showToast(`🎞 Đã đổi số tấm phim thành #${String(state.frameNum).padStart(2, "0")}A`);
+        };
       } else if (activeTab === "beauty") {
         const cur = BEAUTY_TOOLS.find(t => t.key === activeBeautyTool) || BEAUTY_TOOLS[0];
         const val = state[cur.key];
@@ -3591,15 +4314,17 @@
               <span class="mini-val" id="vipLightVal">${state.vipLightAmt}%</span>
             </div>` : ""}`;
         } else if (activeVipSub === "frame") {
-          const frames = [
-            { id: "none", label: "Không khung" }, { id: "date", label: "Ngày phim '26" },
-            { id: "leica", label: "Khung Leica" }, { id: "polaroid", label: "Polaroid" },
-            { id: "film35", label: "Cuộn phim 35mm" }
-          ];
+          const fnum = String(state.frameNum || 14).padStart(2, "0");
           bodyHtml = `
-            <div class="slider-header"><span class="slider-title">📷 Khung máy phim & Dấu ngày</span></div>
+            <div class="slider-header">
+              <span class="slider-title">🎞 Viền rửa phim Lab & Dấu ngày</span>
+              <div style="display:flex;align-items:center;gap:5px;">
+                <button class="frame-toggle ${state.frameDateStamp ? "active" : ""}" id="btnVipFrameDate">Ngày '26</button>
+                <button class="frame-toggle" id="btnVipFrameNum">#${fnum}A ↻</button>
+              </div>
+            </div>
             <div class="preset-cats">
-              ${frames.map(f => `<button class="cat-pill ${state.vipFrame === f.id ? "active" : ""}" data-vipframe="${f.id}">${f.label}</button>`).join("")}
+              ${FILM_FRAMES.map(f => `<button class="cat-pill ${state.vipFrame === f.id ? "active" : ""}" data-vipframe="${f.id}">${f.label}</button>`).join("")}
             </div>`;
         } else if (activeVipSub === "eyeteeth") {
           bodyHtml = `
@@ -3645,6 +4370,14 @@
           vlSl.onchange = () => { pushHistory(); render(); };
         }
         panel.querySelectorAll("[data-vipframe]").forEach(b => b.onclick = () => { state.vipFrame = b.dataset.vipframe; pushHistory(); render(); renderPanel(); });
+        const vfd = document.getElementById("btnVipFrameDate");
+        if (vfd) vfd.onclick = () => { state.frameDateStamp = !state.frameDateStamp; pushHistory(); render(); renderPanel(); };
+        const vfn = document.getElementById("btnVipFrameNum");
+        if (vfn) vfn.onclick = () => {
+          const seq = [1, 4, 7, 12, 14, 18, 24, 27, 32, 36];
+          state.frameNum = seq[(seq.indexOf(state.frameNum) + 1) % seq.length];
+          pushHistory(); render(); renderPanel();
+        };
       } else if (activeTab === "light" && lightSubMode === "curve") {
         const chMeta = [
           { id: "rgb", label: "RGB", color: "#f5f5f7" },
