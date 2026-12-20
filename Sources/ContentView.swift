@@ -3,6 +3,7 @@ import WebKit
 import Photos
 import Vision
 import UIKit
+import CoreImage
 
 struct ContentView: View {
     var body: some View {
