@@ -113,14 +113,16 @@
     }
     .canvas-wrap {
       position: relative;
+      width: 100%; height: 100%;
       display: flex; align-items: center; justify-content: center;
-      max-width: 100%; max-height: 100%;
       transform-origin: center center;
       will-change: transform;
       touch-action: none;
     }
     canvas#preview {
       max-width: 100%; max-height: 100%;
+      width: auto; height: auto;
+      object-fit: contain;
       border-radius: 4px;
       box-shadow: 0 0 0 0.5px rgba(255,255,255,0.08), 0 16px 48px rgba(0,0,0,0.9);
       display: block;
@@ -1822,8 +1824,9 @@
       cachedWarpKey = ""; cachedWarpData = null;
       rebuildMaskCaches();
       preview.width = dw; preview.height = dh;
+      preview.style.aspectRatio = `${dw} / ${dh}`;
       const metaEl = document.getElementById("photoMeta");
-      if (metaEl) metaEl.textContent = `${sw} × ${sh} · 16-BIT`;
+      if (metaEl) metaEl.textContent = `${cw} × ${ch} · 16-BIT`;
     }
 
     function getEffectiveParams(st) {
@@ -2674,15 +2677,16 @@
     }
     const renderFast = () => render(true);
 
-    // Sync draggable Face Guide oval position to preview canvas display size (in unscaled local coordinates)
+    // Sync draggable Face Guide oval position to actual rendered preview canvas box
     function syncFaceGuideUI() {
       const w = preview.clientWidth, h = preview.clientHeight;
       if (!w || !h) return;
+      const offX = preview.offsetLeft, offY = preview.offsetTop;
       const rPx = state.faceR * Math.min(w, h);
       faceGuide.style.width = (rPx * 1.75) + "px";
       faceGuide.style.height = (rPx * 2.15) + "px";
-      faceGuide.style.left = (state.faceX * w - rPx * 0.875) + "px";
-      faceGuide.style.top = (state.faceY * h - rPx * 1.075) + "px";
+      faceGuide.style.left = (offX + state.faceX * w - rPx * 0.875) + "px";
+      faceGuide.style.top = (offY + state.faceY * h - rPx * 1.075) + "px";
       faceGuide.classList.toggle("show", showFaceGuide);
       btnFaceGuide.classList.toggle("active", showFaceGuide);
     }
@@ -3223,11 +3227,16 @@
             ${ASPECTS.map(a => `<button class="crop-btn ${state.aspect === a.id ? "active" : ""}" data-aspect="${a.id}">${a.label}</button>`).join("")}
           </div>
         `;
-        document.getElementById("btnRotL").onclick = () => { state.rotate = (state.rotate + 270) % 360; prepareBaseBitmap(); pushHistory(); render(); };
-        document.getElementById("btnRotR").onclick = () => { state.rotate = (state.rotate + 90) % 360; prepareBaseBitmap(); pushHistory(); render(); };
-        document.getElementById("btnFlipH").onclick = () => { state.flipH = !state.flipH; prepareBaseBitmap(); pushHistory(); render(); renderPanel(); };
-        document.getElementById("btnFlipV").onclick = () => { state.flipV = !state.flipV; prepareBaseBitmap(); pushHistory(); render(); renderPanel(); };
-        panel.querySelectorAll("[data-aspect]").forEach(b => b.onclick = () => { state.aspect = b.dataset.aspect; prepareBaseBitmap(); pushHistory(); render(); renderPanel(); });
+        const onGeomChanged = () => {
+          state.landmarks = null; fgMaskData = null; cachedFullMasks = null; cachedDraftMasks = null;
+          prepareBaseBitmap(); pushHistory(); render(); renderPanel(); syncFaceGuideUI();
+          autoDetectFace(false); ensureSemanticMasks(false);
+        };
+        document.getElementById("btnRotL").onclick = () => { state.rotate = (state.rotate + 270) % 360; onGeomChanged(); };
+        document.getElementById("btnRotR").onclick = () => { state.rotate = (state.rotate + 90) % 360; onGeomChanged(); };
+        document.getElementById("btnFlipH").onclick = () => { state.flipH = !state.flipH; onGeomChanged(); };
+        document.getElementById("btnFlipV").onclick = () => { state.flipV = !state.flipV; onGeomChanged(); };
+        panel.querySelectorAll("[data-aspect]").forEach(b => b.onclick = () => { state.aspect = b.dataset.aspect; onGeomChanged(); });
       } else if (activeTab === "photos") {
         panel.innerHTML = `
           <div class="slider-header">
@@ -3291,7 +3300,12 @@
     };
     document.getElementById("btnResetAll").onclick = () => {
       eraserStrokes = []; eraserMode = false;
-      state = { ...DEFAULT_STATE, curves: makeDefaultCurves(), hsl: makeDefaultHSL() }; prepareBaseBitmap(); pushHistory(); render(); renderPanel(); syncFaceGuideUI(); showToast("Đã đặt lại ảnh gốc");
+      const keepLm = state.landmarks, keepX = state.faceX, keepY = state.faceY, keepR = state.faceR;
+      const hadGeom = state.rotate !== 0 || state.flipH || state.flipV || state.aspect !== "free";
+      state = { ...DEFAULT_STATE, curves: makeDefaultCurves(), hsl: makeDefaultHSL(), landmarks: keepLm, faceX: keepX, faceY: keepY, faceR: keepR };
+      prepareBaseBitmap(); pushHistory(); render(); renderPanel(); syncFaceGuideUI();
+      if (hadGeom || !state.landmarks) { autoDetectFace(false); ensureSemanticMasks(false); }
+      showToast("Đã đặt lại ảnh gốc");
     };
     document.getElementById("btnAuto").onclick = () => {
       state.exposure = 10; state.contrast = 12; state.highlights = -14; state.shadows = 20; state.vibrance = 16; state.skinSmooth = Math.max(state.skinSmooth, 30);
