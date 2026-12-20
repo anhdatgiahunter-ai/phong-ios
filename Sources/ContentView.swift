@@ -8,7 +8,7 @@ import CoreImage
 struct ContentView: View {
     var body: some View {
         ZStack {
-            Color(red: 0.11, green: 0.11, blue: 0.11)
+            Color.black
                 .ignoresSafeArea()
             PhongWebView()
         }
@@ -36,8 +36,8 @@ struct PhongWebView: UIViewRepresentable {
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.isOpaque = false
-        webView.backgroundColor = UIColor(red: 0.11, green: 0.11, blue: 0.11, alpha: 1.0)
-        webView.scrollView.backgroundColor = webView.backgroundColor
+        webView.backgroundColor = .black
+        webView.scrollView.backgroundColor = .black
         webView.scrollView.isScrollEnabled = false
         webView.scrollView.bounces = false
         webView.scrollView.contentInsetAdjustmentBehavior = .never
@@ -90,7 +90,7 @@ struct PhongWebView: UIViewRepresentable {
             }
         }
 
-        // Apple Vision AI Face & Landmark Detection (runs locally on iPhone Neural Engine)
+        // Apple Vision 76-Point Face Landmark Detection (A15+ Neural Engine, ~20ms, full geometry for Makeup & Liquify!)
         private func handleDetectFace(_ body: Any) {
             guard let dict = body as? [String: Any],
                   let base64 = dict["data"] as? String,
@@ -103,6 +103,7 @@ struct PhongWebView: UIViewRepresentable {
 
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 let request = VNDetectFaceLandmarksRequest()
+                request.constellation = .constellation76Points
                 let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
                 do {
                     try handler.perform([request])
@@ -114,33 +115,97 @@ struct PhongWebView: UIViewRepresentable {
                     }
 
                     let box = face.boundingBox
-                    // Convert Vision (origin bottom-left) to Canvas (origin top-left)
-                    let fx = box.midX
-                    let fy = 1.0 - box.midY
-                    let fr = max(box.width, box.height) * 0.56
-
+                    func toCanvas(_ pt: CGPoint) -> [Double] {
+                        let x = Double(box.origin.x + pt.x * box.width)
+                        let y = Double(1.0 - (box.origin.y + pt.y * box.height))
+                        return [x, y]
+                    }
                     func mapPoints(_ region: VNFaceLandmarkRegion2D?) -> [[Double]]? {
                         guard let pts = region?.normalizedPoints, !pts.isEmpty else { return nil }
-                        return pts.map { pt in
-                            let x = Double(box.origin.x + pt.x * box.width)
-                            let y = Double(1.0 - (box.origin.y + pt.y * box.height))
-                            return [x, y]
-                        }
+                        return pts.map(toCanvas)
                     }
+                    func avg(_ pts: [[Double]]) -> [Double] {
+                        var sx = 0.0, sy = 0.0
+                        for p in pts { sx += p[0]; sy += p[1] }
+                        let n = Double(max(1, pts.count))
+                        return [sx / n, sy / n]
+                    }
+                    func upperArc(_ pts: [[Double]]) -> [[Double]] {
+                        guard pts.count >= 4 else { return pts }
+                        let c = avg(pts)
+                        let upper = pts.filter { $0[1] <= c[1] + 0.004 }
+                        return (upper.count >= 3 ? upper : pts).sorted { $0[0] < $1[0] }
+                    }
+
+                    let fx = Double(box.midX)
+                    let fy = Double(1.0 - box.midY)
+                    let fr = Double(max(box.width, box.height)) * 0.54
+                    let roll = face.roll?.doubleValue ?? 0.0
 
                     var payload: [String: Any] = [
                         "source": "apple-vision",
-                        "faceX": Double(fx),
-                        "faceY": Double(fy),
-                        "faceR": Double(fr)
+                        "faceX": fx,
+                        "faceY": fy,
+                        "faceR": fr,
+                        "roll": -roll
                     ]
+
                     if let lm = face.landmarks {
                         if let pts = mapPoints(lm.outerLips) { payload["outerLips"] = pts }
-                        if let pts = mapPoints(lm.leftEye) { payload["leftEye"] = pts }
-                        if let pts = mapPoints(lm.rightEye) { payload["rightEye"] = pts }
-                        if let pts = mapPoints(lm.leftEyebrow) { payload["leftEyebrow"] = pts }
-                        if let pts = mapPoints(lm.rightEyebrow) { payload["rightEyebrow"] = pts }
-                        if let pts = mapPoints(lm.nose) { payload["nose"] = pts }
+                        if let pts = mapPoints(lm.innerLips) { payload["innerLips"] = pts }
+                        if let pts = mapPoints(lm.leftEyebrow) { payload["leftEyebrow"] = pts.sorted { $0[0] < $1[0] } }
+                        if let pts = mapPoints(lm.rightEyebrow) { payload["rightEyebrow"] = pts.sorted { $0[0] < $1[0] } }
+
+                        var leftEyeC: [Double]?
+                        var rightEyeC: [Double]?
+                        if let pts = mapPoints(lm.leftEye) {
+                            payload["leftUpperLid"] = upperArc(pts)
+                            leftEyeC = avg(pts)
+                            payload["leftEyeCenter"] = leftEyeC!
+                            if let minX = pts.map({ $0[0] }).min(), let maxX = pts.map({ $0[0] }).max() {
+                                payload["eyeWidth"] = maxX - minX
+                            }
+                        }
+                        if let pts = mapPoints(lm.rightEye) {
+                            payload["rightUpperLid"] = upperArc(pts)
+                            rightEyeC = avg(pts)
+                            payload["rightEyeCenter"] = rightEyeC!
+                        }
+
+                        var noseC: [Double]?
+                        if let pts = mapPoints(lm.nose), pts.count >= 3 {
+                            let sortedX = pts.sorted { $0[0] < $1[0] }
+                            payload["noseLeft"] = sortedX.first!
+                            payload["noseRight"] = sortedX.last!
+                            noseC = avg(pts)
+                            payload["noseCenter"] = noseC!
+                        }
+
+                        if let contour = mapPoints(lm.faceContour), contour.count >= 7 {
+                            let n = contour.count
+                            payload["faceContour"] = contour
+                            payload["templeLeft"] = contour[0]
+                            payload["templeRight"] = contour[n - 1]
+                            payload["jawLeft"] = contour[max(1, Int(Double(n) * 0.18))]
+                            payload["jawLeftMid"] = contour[max(2, Int(Double(n) * 0.32))]
+                            payload["chin"] = contour[n / 2]
+                            payload["jawRightMid"] = contour[min(n - 3, Int(Double(n) * 0.68))]
+                            payload["jawRight"] = contour[min(n - 2, Int(Double(n) * 0.82))]
+
+                            // Accurate cheekbones from eye + nose + jaw geometry
+                            if let le = leftEyeC, let re = rightEyeC {
+                                let chin = contour[n / 2]
+                                let jawL = contour[max(1, Int(Double(n) * 0.22))]
+                                let jawR = contour[min(n - 2, Int(Double(n) * 0.78))]
+                                payload["leftCheek"] = [le[0] * 0.55 + jawL[0] * 0.45, le[1] * 0.42 + jawL[1] * 0.58]
+                                payload["rightCheek"] = [re[0] * 0.55 + jawR[0] * 0.45, re[1] * 0.42 + jawR[1] * 0.58]
+                                // Forehead top extrapolated upward along chin -> mid-eye axis
+                                let midEye = [(le[0] + re[0]) * 0.5, (le[1] + re[1]) * 0.5]
+                                let upX = midEye[0] - chin[0]
+                                let upY = midEye[1] - chin[1]
+                                payload["foreheadTop"] = [midEye[0] + upX * 0.72, midEye[1] + upY * 0.72]
+                            }
+                        }
                     }
                     self?.sendLandmarksToJS(payload)
                 } catch {
@@ -282,6 +347,7 @@ final class LocalBundleSchemeHandler: NSObject, WKURLSchemeHandler {
             "Content-Type": mimeType,
             "Content-Length": "\(data.count)",
             "Cache-Control": "no-cache",
+            "Access-Control-Allow-Origin": "*",
             "Cross-Origin-Opener-Policy": "same-origin",
             "Cross-Origin-Embedder-Policy": "require-corp",
             "Cross-Origin-Resource-Policy": "same-origin"

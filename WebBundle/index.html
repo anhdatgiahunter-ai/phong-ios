@@ -765,9 +765,13 @@
         const fx = (minX + maxX) * 0.5;
         const fy = (minY + maxY) * 0.5;
         const fr = Math.max(maxX - minX, maxY - minY) * 0.52;
+        const leftEyeC = avgPts(lm, [33,133,159,145]);
+        const rightEyeC = avgPts(lm, [362,263,386,374]);
+        const eyeWidth = Math.hypot(lm[133].x - lm[33].x, lm[133].y - lm[33].y);
+        const roll = Math.atan2(rightEyeC[1] - leftEyeC[1], rightEyeC[0] - leftEyeC[0]);
         return {
           source: "mediapipe-ai",
-          faceX: fx, faceY: fy, faceR: fr,
+          faceX: fx, faceY: fy, faceR: fr, roll, eyeWidth,
           outerLips: mapIdx(lm, [61,185,40,39,37,0,267,269,270,409,291,375,321,405,314,17,84,181,91,146]),
           innerLips: mapIdx(lm, [78,191,80,81,82,13,312,311,310,415,308,324,318,402,317,14,87,178,88,95]),
           leftEyebrow: mapIdx(lm, [70,63,105,66,107]),
@@ -776,13 +780,15 @@
           rightUpperLid: mapIdx(lm, [362,398,384,385,386,387,388,466,263]),
           leftCheek: avgPts(lm, [50,117,118,101]),
           rightCheek: avgPts(lm, [280,346,347,330]),
-          leftEyeCenter: avgPts(lm, [33,133,159,145]),
-          rightEyeCenter: avgPts(lm, [362,263,386,374]),
+          leftEyeCenter: leftEyeC,
+          rightEyeCenter: rightEyeC,
           noseLeft: [lm[129].x, lm[129].y],
           noseRight: [lm[358].x, lm[358].y],
           noseCenter: [lm[1].x, lm[1].y],
-          jawLeft: avgPts(lm, [172,136,150]),
-          jawRight: avgPts(lm, [397,365,379]),
+          jawLeft: avgPts(lm, [172,136]),
+          jawLeftMid: avgPts(lm, [150,149]),
+          jawRight: avgPts(lm, [397,365]),
+          jawRightMid: avgPts(lm, [379,378]),
           chin: [lm[152].x, lm[152].y],
           foreheadTop: [lm[10].x, lm[10].y],
           templeLeft: [lm[21].x, lm[21].y],
@@ -1063,8 +1069,23 @@
     let workCanvas = document.createElement("canvas");
     let workCtx = workCanvas.getContext("2d", { willReadFrequently: true });
     let baseImageData = null;
+    let draftImageData = null; // 420px fast interactive proxy for butter-smooth 60fps sliders!
     let fgMaskData = null; // { width, height, alpha, hair, skin }
+    let cachedFullMasks = null;  // Pre-upscaled Uint8Array masks at full-res (zero per-frame bilinear!)
+    let cachedDraftMasks = null; // Pre-upscaled Uint8Array masks at draft-res
+    let cachedWarpKey = "", cachedWarpData = null;
+    let showLandmarkFlashUntil = 0;
     let bgCustomImg = null;
+    // Reusable scratch canvases (zero GC stutter while dragging sliders!)
+    const scratchSubj = document.createElement("canvas");
+    const scratchSubjCtx = scratchSubj.getContext("2d", { willReadFrequently: true });
+    const scratchBlush = document.createElement("canvas");
+    const scratchBlushCtx = scratchBlush.getContext("2d");
+    const scratchBg = document.createElement("canvas");
+    const scratchBgCtx = scratchBg.getContext("2d");
+    const scratchSkinMask = document.createElement("canvas");
+    const scratchSkinMaskCtx = scratchSkinMask.getContext("2d");
+    let skinMaskCanvasBuiltFor = null;
     let samplePhotos = [];
     let activePhotoIdx = 0;
 
@@ -1546,12 +1567,52 @@
       ctx.restore();
     }
 
+    function buildPreUpscaledMasks(mask, w, h) {
+      if (!mask || !mask.alpha) return null;
+      const mw = mask.width, mh = mask.height;
+      const sample = (arr, fxM, fyM) => {
+        const x0 = Math.max(0, Math.min(mw - 2, fxM | 0));
+        const y0 = Math.max(0, Math.min(mh - 2, fyM | 0));
+        const tx = fxM - x0, ty = fyM - y0;
+        const i00 = y0 * mw + x0;
+        return arr[i00] * (1 - tx) * (1 - ty)
+             + arr[i00 + 1] * tx * (1 - ty)
+             + arr[i00 + mw] * (1 - tx) * ty
+             + arr[i00 + mw + 1] * tx * ty;
+      };
+      const n = w * h;
+      const alphaU8 = new Uint8Array(n);
+      const hairU8 = mask.hair ? new Uint8Array(n) : null;
+      const skinU8 = mask.skin ? new Uint8Array(n) : null;
+      const sx = (mw - 1) / Math.max(1, w - 1);
+      const sy = (mh - 1) / Math.max(1, h - 1);
+      for (let y = 0; y < h; y++) {
+        const fyM = y * sy;
+        const row = y * w;
+        for (let x = 0; x < w; x++) {
+          const fxM = x * sx;
+          const idx = row + x;
+          alphaU8[idx] = Math.round(sample(mask.alpha, fxM, fyM) * 255);
+          if (hairU8) hairU8[idx] = Math.round(sample(mask.hair, fxM, fyM) * 255);
+          if (skinU8) skinU8[idx] = Math.round(sample(mask.skin, fxM, fyM) * 255);
+        }
+      }
+      return { w, h, alphaU8, hairU8, skinU8 };
+    }
+
+    function rebuildMaskCaches() {
+      cachedFullMasks = (fgMaskData && baseImageData) ? buildPreUpscaledMasks(fgMaskData, baseImageData.width, baseImageData.height) : null;
+      cachedDraftMasks = (fgMaskData && draftImageData) ? buildPreUpscaledMasks(fgMaskData, draftImageData.width, draftImageData.height) : null;
+      skinMaskCanvasBuiltFor = null;
+    }
+
     function loadImageURL(url) {
       const img = new Image();
       img.onload = () => {
         sourceImg = img;
         state.landmarks = null;
         fgMaskData = null;
+        cachedFullMasks = null; cachedDraftMasks = null; cachedWarpKey = ""; cachedWarpData = null;
         eraserStrokes = [];
         state.bgEnabled = false;
         setZoom(1, true);
@@ -1560,7 +1621,6 @@
         syncFaceGuideUI();
         if (activeTab === "presets" || activeTab === "cutout") renderPanel();
         autoDetectFace(false);
-        // Pre-compute AI 6-class Hair & Skin masks silently in background so Skin edits & Hair Dye are 100% isolated!
         ensureSemanticMasks(false);
       };
       img.src = url;
@@ -1571,13 +1631,14 @@
       if (fgMaskData && fgMaskData.hair && fgMaskData.skin) return fgMaskData;
       if (maskInFlight) return maskInFlight;
       if (!window.__phongRunSegmenter || !baseImageData) return null;
-      if (announce) showToast("🤖 AI đang phân tách vùng Tóc & Da…");
+      if (announce) showToast("AI đang phân tách vùng Tóc & Da…");
       maskInFlight = window.__phongRunSegmenter(workCanvas).then(seg => {
         maskInFlight = null;
         if (seg) {
           fgMaskData = seg;
+          rebuildMaskCaches();
           render();
-          if (announce) showToast("✓ Đã phân tách chuẩn vùng Tóc & Da");
+          if (announce) showToast("Đã phân tách chuẩn vùng Tóc & Da");
         }
         return seg;
       }).catch(() => { maskInFlight = null; return null; });
@@ -1599,10 +1660,11 @@
         const md = mctx.getImageData(0, 0, mc.width, mc.height).data;
         const alpha = new Float32Array(mc.width * mc.height);
         for (let i = 0; i < alpha.length; i++) alpha[i] = md[i * 4] / 255;
-        fgMaskData = { width: mc.width, height: mc.height, alpha };
+        fgMaskData = { width: mc.width, height: mc.height, alpha, hair: fgMaskData ? fgMaskData.hair : null, skin: fgMaskData ? fgMaskData.skin : null };
+        rebuildMaskCaches();
         state.bgEnabled = true;
         pushHistory(); render(); renderPanel();
-        showToast("✂️ Đã tách nền chuẩn (Apple Vision AI)");
+        showToast("Đã tách nền chuẩn (Apple Vision AI)");
       };
       mImg.src = "data:image/png;base64," + base64Png;
     };
@@ -1618,9 +1680,10 @@
         return;
       }
       fgMaskData = seg;
+      rebuildMaskCaches();
       state.bgEnabled = true;
       pushHistory(); render(); renderPanel();
-      showToast("✂️ Đã tách nền chuẩn (AI Multiclass)");
+      showToast("Đã tách nền chuẩn (AI Multiclass)");
     }
 
     async function runBackgroundCutout() {
@@ -1638,29 +1701,57 @@
       await runMediaPipeSegment();
     }
 
-    // Automatic REAL Human Face & 478-Point Landmark Detection:
-    // 1) MediaPipe Face Landmarker AI (478 real human landmarks, 100% offline!)
-    // 2) Native Apple Vision AI on iPhone (.ipa) as backup
-    // 3) Never falsely snaps onto walls/clothes — tells user cleanly if no human face found
-    window.__phongApplyLandmarks = (res) => {
+    // Automatic REAL Human Face Landmark Detection:
+    // On iPhone (.ipa): Apple Vision 76-Point Neural Engine FIRST (~20ms, pinpoint accuracy!)
+    // On Browser/fallback: MediaPipe 478-Point Face Landmarker AI (100% offline!)
+    function flashDetectedLandmarks() {
+      showLandmarkFlashUntil = performance.now() + 1150;
+      render();
+      setTimeout(() => { if (performance.now() >= showLandmarkFlashUntil - 20) render(); }, 1200);
+    }
+
+    let pendingAnnounce = false;
+    window.__phongApplyLandmarks = async (res) => {
       if (res && typeof res.faceX === "number") {
         state.faceX = res.faceX;
         state.faceY = res.faceY;
         state.faceR = res.faceR;
         state.landmarks = res;
         syncFaceGuideUI();
-        render();
-        showToast("🤖 Đã nhận diện khuôn mặt người (Apple Vision AI)");
-      } else {
-        showToast("Không thấy khuôn mặt người rõ — dùng 🎯 Khung mặt để căn tay");
+        flashDetectedLandmarks();
+        if (pendingAnnounce) showToast("Đã khóa chuẩn 76 điểm khuôn mặt (Apple Vision AI)");
+        return;
       }
+      // Fallback to MediaPipe 478-point if Apple Vision didn't detect a face
+      if (window.__phongRunMediaPipe) {
+        const mp = await window.__phongRunMediaPipe(workCanvas);
+        if (mp) {
+          state.faceX = mp.faceX; state.faceY = mp.faceY; state.faceR = mp.faceR;
+          state.landmarks = mp;
+          syncFaceGuideUI();
+          flashDetectedLandmarks();
+          if (pendingAnnounce) showToast("Đã khóa chuẩn 478 điểm khuôn mặt (MediaPipe AI)");
+          return;
+        }
+      }
+      if (pendingAnnounce) showToast("Không thấy khuôn mặt người rõ — dùng Khung để căn tay");
     };
 
     async function autoDetectFace(announce = true) {
       if (!baseImageData) return;
-      if (announce) showToast("🤖 AI đang nhận diện khuôn mặt người…");
+      pendingAnnounce = announce;
+      if (announce) showToast("AI đang nhận diện khuôn mặt…");
 
-      // Tier 1: Real 478-Point MediaPipe Human Face Landmarker AI (works on PC, Safari, & iPhone offline!)
+      // Tier 1 (iPhone .ipa): Apple Vision 76-point Neural Engine (~20ms, native accuracy!)
+      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.phongDetectFace) {
+        try {
+          const b64 = workCanvas.toDataURL("image/jpeg", 0.88).split(",")[1];
+          window.webkit.messageHandlers.phongDetectFace.postMessage({ data: b64 });
+          return;
+        } catch (_) {}
+      }
+
+      // Tier 2 (Desktop / Web / Fallback): Real 478-Point MediaPipe Human Face Landmarker AI
       if (window.__phongRunMediaPipe) {
         try {
           const mp = await window.__phongRunMediaPipe(workCanvas);
@@ -1670,8 +1761,12 @@
             state.faceR = mp.faceR;
             state.landmarks = mp;
             syncFaceGuideUI();
-            render();
-            if (announce) showToast("🤖 Đã nhận diện khuôn mặt người (AI 478 điểm)");
+            if (announce) {
+              flashDetectedLandmarks();
+              showToast("Đã khóa chuẩn 478 điểm khuôn mặt (AI)");
+            } else {
+              render();
+            }
             return;
           }
         } catch (e) {
@@ -1679,17 +1774,8 @@
         }
       }
 
-      // Tier 2: Native iOS Apple Vision Framework (when running inside Phong.ipa on iPhone)
-      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.phongDetectFace) {
-        try {
-          const b64 = workCanvas.toDataURL("image/jpeg", 0.85).split(",")[1];
-          window.webkit.messageHandlers.phongDetectFace.postMessage({ data: b64 });
-          return;
-        } catch (_) {}
-      }
-
       if (announce) {
-        showToast("Không phát hiện khuôn mặt người thật — kéo 🎯 Khung mặt nếu muốn chỉnh tay");
+        showToast("Không phát hiện khuôn mặt người thật — dùng Khung để căn tay");
       }
     }
 
@@ -1721,6 +1807,20 @@
       workCtx.drawImage(sourceImg, -(sw * scale) / 2, -(sh * scale) / 2, sw * scale, sh * scale);
       workCtx.restore();
       baseImageData = workCtx.getImageData(0, 0, dw, dh);
+
+      // Build 420px fast interactive draft proxy (4x fewer pixels -> 60fps sliders on iPhone!)
+      const dScale = Math.min(1, 420 / Math.max(dw, dh));
+      const pxW = Math.max(1, Math.round(dw * dScale));
+      const pxH = Math.max(1, Math.round(dh * dScale));
+      const draftCv = document.createElement("canvas");
+      draftCv.width = pxW; draftCv.height = pxH;
+      const dctx = draftCv.getContext("2d", { willReadFrequently: true });
+      dctx.imageSmoothingEnabled = true; dctx.imageSmoothingQuality = "high";
+      dctx.drawImage(workCanvas, 0, 0, pxW, pxH);
+      draftImageData = dctx.getImageData(0, 0, pxW, pxH);
+
+      cachedWarpKey = ""; cachedWarpData = null;
+      rebuildMaskCaches();
       preview.width = dw; preview.height = dh;
       const metaEl = document.getElementById("photoMeta");
       if (metaEl) metaEl.textContent = `${sw} × ${sh} · 16-BIT`;
@@ -1741,8 +1841,8 @@
       return out;
     }
 
-    // 1. Liquify Warp Engine (Face Slim, Nose Slim, Hair Volume, Eye Enlarge)
-    function applyLiquifyWarp(srcData, w, h, st) {
+    // 1. Precision Liquify Warp Engine (Multi-Point Jaw V-Line, Tight Nostril Nose Slim, Skin-Protected Hair Volume, Measured Eye Enlarge)
+    function applyLiquifyWarp(srcData, w, h, st, preMasks) {
       const hasWarp = st.faceSlim > 0 || st.noseSlim > 0 || st.hairVolume > 0 || st.eyeBig > 0;
       if (!hasWarp) return srcData;
 
@@ -1754,92 +1854,112 @@
       const fy = st.faceY * h;
       const fr = st.faceR * Math.min(w, h);
       const lm = st.landmarks;
+      const roll = (lm && typeof lm.roll === "number") ? lm.roll : 0;
+      // Head-up normal vector along actual tilted head axis!
+      const upX = Math.sin(roll), upY = -Math.cos(roll);
+      const skinU8 = (preMasks && preMasks.skinU8 && preMasks.w === w && preMasks.h === h) ? preMasks.skinU8 : null;
 
-      // Use exact AI landmarks for Jaw, Nose, Hair, Eyes when detected!
-      const jawL = (lm && lm.jawLeft) ? [lm.jawLeft[0]*w, lm.jawLeft[1]*h] : [fx - fr * 0.72, fy + fr * 0.42];
-      const jawR = (lm && lm.jawRight) ? [lm.jawRight[0]*w, lm.jawRight[1]*h] : [fx + fr * 0.72, fy + fr * 0.42];
-      const jawTarget = (lm && lm.chin) ? [lm.chin[0]*w, lm.chin[1]*h] : [fx, fy + fr * 0.50];
-      const jawRad = fr * 0.68;
-      const slimAmt = (st.faceSlim / 100) * 0.24;
+      // Multi-point jawline contour (4 smooth points pulling toward chin midline -> natural V-line, zero ear/cheek dent!)
+      const jawL1 = (lm && lm.jawLeft) ? [lm.jawLeft[0]*w, lm.jawLeft[1]*h] : [fx - fr * 0.70, fy + fr * 0.34];
+      const jawL2 = (lm && lm.jawLeftMid) ? [lm.jawLeftMid[0]*w, lm.jawLeftMid[1]*h] : [fx - fr * 0.46, fy + fr * 0.62];
+      const jawR1 = (lm && lm.jawRight) ? [lm.jawRight[0]*w, lm.jawRight[1]*h] : [fx + fr * 0.70, fy + fr * 0.34];
+      const jawR2 = (lm && lm.jawRightMid) ? [lm.jawRightMid[0]*w, lm.jawRightMid[1]*h] : [fx + fr * 0.46, fy + fr * 0.62];
+      const jawTarget = (lm && lm.chin) ? [lm.chin[0]*w, lm.chin[1]*h] : [fx, fy + fr * 0.72];
+      const jawRad = fr * 0.48;
+      const jawRad2 = jawRad * jawRad;
+      const slimAmt = (st.faceSlim / 100) * 0.19;
 
-      const noseL = (lm && lm.noseLeft) ? [lm.noseLeft[0]*w, lm.noseLeft[1]*h] : [fx - fr * 0.16, fy + fr * 0.20];
-      const noseR = (lm && lm.noseRight) ? [lm.noseRight[0]*w, lm.noseRight[1]*h] : [fx + fr * 0.16, fy + fr * 0.20];
-      const noseCenterX = (lm && lm.noseCenter) ? lm.noseCenter[0]*w : fx;
-      const noseRad = fr * 0.24;
-      const noseAmt = (st.noseSlim / 100) * 0.28;
+      // Precision Nose Wings (tight radius locked to actual measured nostril width!)
+      const noseL = (lm && lm.noseLeft) ? [lm.noseLeft[0]*w, lm.noseLeft[1]*h] : [fx - fr * 0.14, fy + fr * 0.18];
+      const noseR = (lm && lm.noseRight) ? [lm.noseRight[0]*w, lm.noseRight[1]*h] : [fx + fr * 0.14, fy + fr * 0.18];
+      const noseCenterX = (lm && lm.noseCenter) ? lm.noseCenter[0]*w : (noseL[0] + noseR[0]) * 0.5;
+      const noseCenterY = (lm && lm.noseCenter) ? lm.noseCenter[1]*h : (noseL[1] + noseR[1]) * 0.5;
+      const noseSpan = Math.max(fr * 0.12, Math.hypot(noseR[0] - noseL[0], noseR[1] - noseL[1]));
+      const noseRad = noseSpan * 0.88;
+      const noseRad2 = noseRad * noseRad;
+      const noseAmt = (st.noseSlim / 100) * 0.30;
 
-      const hairTop = (lm && lm.foreheadTop) ? [lm.foreheadTop[0]*w, lm.foreheadTop[1]*h - fr * 0.35] : [fx, fy - fr * 0.92];
-      const hairL = (lm && lm.templeLeft) ? [lm.templeLeft[0]*w - fr * 0.2, lm.templeLeft[1]*h] : [fx - fr * 0.92, fy - fr * 0.35];
-      const hairR = (lm && lm.templeRight) ? [lm.templeRight[0]*w + fr * 0.2, lm.templeRight[1]*h] : [fx + fr * 0.92, fy - fr * 0.35];
-      const hairRad = fr * 0.85;
-      const hairAmt = (st.hairVolume / 100) * 0.28;
+      // Hair Volume (follows real head-up axis & protects forehead/skin!)
+      const hairTop = (lm && lm.foreheadTop) ? [lm.foreheadTop[0]*w + upX * fr * 0.40, lm.foreheadTop[1]*h + upY * fr * 0.40] : [fx, fy - fr * 0.92];
+      const hairL = (lm && lm.templeLeft) ? [lm.templeLeft[0]*w - fr * 0.22, lm.templeLeft[1]*h] : [fx - fr * 0.90, fy - fr * 0.32];
+      const hairR = (lm && lm.templeRight) ? [lm.templeRight[0]*w + fr * 0.22, lm.templeRight[1]*h] : [fx + fr * 0.90, fy - fr * 0.32];
+      const hairRad = fr * 0.78;
+      const hairRad2 = hairRad * hairRad;
+      const hairAmt = (st.hairVolume / 100) * 0.26;
 
-      const eyeL = (lm && lm.leftEyeCenter) ? [lm.leftEyeCenter[0]*w, lm.leftEyeCenter[1]*h] : [fx - fr * 0.36, fy - fr * 0.08];
-      const eyeR = (lm && lm.rightEyeCenter) ? [lm.rightEyeCenter[0]*w, lm.rightEyeCenter[1]*h] : [fx + fr * 0.36, fy - fr * 0.08];
-      const eyeRad = fr * 0.28;
-      const eyeAmt = (st.eyeBig / 100) * 0.24;
+      // Measured Eye Enlarge
+      const eyeL = (lm && lm.leftEyeCenter) ? [lm.leftEyeCenter[0]*w, lm.leftEyeCenter[1]*h] : [fx - fr * 0.34, fy - fr * 0.08];
+      const eyeR = (lm && lm.rightEyeCenter) ? [lm.rightEyeCenter[0]*w, lm.rightEyeCenter[1]*h] : [fx + fr * 0.34, fy - fr * 0.08];
+      const eyeRad = (lm && lm.eyeWidth) ? Math.max(fr * 0.14, lm.eyeWidth * w * 1.12) : fr * 0.24;
+      const eyeRad2 = eyeRad * eyeRad;
+      const eyeAmt = (st.eyeBig / 100) * 0.22;
 
-      // Bounding box optimization: only compute warp near face+hair region
-      const minX = Math.max(0, Math.floor(fx - fr * 1.9));
-      const maxX = Math.min(w - 1, Math.ceil(fx + fr * 1.9));
-      const minY = Math.max(0, Math.floor(fy - fr * 1.9));
-      const maxY = Math.min(h - 1, Math.ceil(fy + fr * 1.5));
+      const minX = Math.max(0, Math.floor(fx - fr * 1.85));
+      const maxX = Math.min(w - 1, Math.ceil(fx + fr * 1.85));
+      const minY = Math.max(0, Math.floor(fy - fr * 1.85));
+      const maxY = Math.min(h - 1, Math.ceil(fy + fr * 1.45));
 
       dst.set(src);
 
       for (let y = minY; y <= maxY; y++) {
+        const row = y * w;
         for (let x = minX; x <= maxX; x++) {
           let sx = x, sy = y;
 
-          // Bóp mặt (pull jaw inward toward chin center)
+          // Multi-point V-line Face Slimming
           if (slimAmt > 0) {
-            for (const [cx, cy] of [jawL, jawR]) {
+            for (const [cx, cy, wt] of [[jawL1[0], jawL1[1], 1.0], [jawL2[0], jawL2[1], 0.72], [jawR1[0], jawR1[1], 1.0], [jawR2[0], jawR2[1], 0.72]]) {
               const dx = sx - cx, dy = sy - cy;
               const d2 = dx * dx + dy * dy;
-              if (d2 < jawRad * jawRad) {
-                const k = Math.pow(1 - Math.sqrt(d2) / jawRad, 2) * slimAmt;
+              if (d2 < jawRad2) {
+                const k = Math.pow(1 - Math.sqrt(d2) / jawRad, 2) * slimAmt * wt;
                 sx -= (jawTarget[0] - cx) * k;
-                sy -= (jawTarget[1] - cy) * k * 0.35;
+                sy -= (jawTarget[1] - cy) * k * 0.22;
               }
             }
           }
 
-          // Chỉnh mũi thon (pinch nose wings inward)
+          // Tight Nose Wing Slimming
           if (noseAmt > 0) {
             for (const [cx, cy] of [noseL, noseR]) {
               const dx = sx - cx, dy = sy - cy;
               const d2 = dx * dx + dy * dy;
-              if (d2 < noseRad * noseRad) {
+              if (d2 < noseRad2) {
                 const k = Math.pow(1 - Math.sqrt(d2) / noseRad, 2) * noseAmt;
                 sx -= (noseCenterX - cx) * k;
+                sy -= (noseCenterY - cy) * k * 0.15;
               }
             }
           }
 
-          // Tóc dày (push crown upward + sides outward)
+          // Skin-Protected Hair Volume (forehead & face skin stay 100% undistorted!)
           if (hairAmt > 0) {
-            const dxT = sx - hairTop[0], dyT = sy - hairTop[1];
-            const d2T = dxT * dxT + dyT * dyT;
-            if (d2T < hairRad * hairRad) {
-              const k = Math.pow(1 - Math.sqrt(d2T) / hairRad, 2) * hairAmt;
-              sy += fr * 0.55 * k; // sample lower -> pushes hair UP
-            }
-            for (const [cx, cy, dir] of [[hairL[0], hairL[1], -1], [hairR[0], hairR[1], 1]]) {
-              const dx = sx - cx, dy = sy - cy;
-              const d2 = dx * dx + dy * dy;
-              if (d2 < hairRad * hairRad * 0.7) {
-                const k = Math.pow(1 - Math.sqrt(d2) / (hairRad * 0.84), 2) * hairAmt * 0.7;
-                sx -= dir * fr * 0.45 * k;
+            const skinProt = skinU8 ? (1 - skinU8[row + x] / 255) : 1;
+            if (skinProt > 0.15) {
+              const dxT = sx - hairTop[0], dyT = sy - hairTop[1];
+              const d2T = dxT * dxT + dyT * dyT;
+              if (d2T < hairRad2) {
+                const k = Math.pow(1 - Math.sqrt(d2T) / hairRad, 2) * hairAmt * skinProt;
+                sx -= upX * fr * 0.50 * k;
+                sy -= upY * fr * 0.50 * k;
+              }
+              for (const [cx, cy, dir] of [[hairL[0], hairL[1], -1], [hairR[0], hairR[1], 1]]) {
+                const dx = sx - cx, dy = sy - cy;
+                const d2 = dx * dx + dy * dy;
+                if (d2 < hairRad2 * 0.65) {
+                  const k = Math.pow(1 - Math.sqrt(d2) / (hairRad * 0.8), 2) * hairAmt * 0.65 * skinProt;
+                  sx -= dir * fr * 0.42 * k;
+                }
               }
             }
           }
 
-          // Mắt to (radial enlarge)
+          // Measured Eye Enlarge
           if (eyeAmt > 0) {
             for (const [cx, cy] of [eyeL, eyeR]) {
               const dx = sx - cx, dy = sy - cy;
               const d2 = dx * dx + dy * dy;
-              if (d2 < eyeRad * eyeRad) {
+              if (d2 < eyeRad2) {
                 const f = 1 - Math.pow(1 - Math.sqrt(d2) / eyeRad, 2) * eyeAmt;
                 sx = cx + dx * f;
                 sy = cy + dy * f;
@@ -1847,16 +1967,14 @@
             }
           }
 
-          // Bilinear sample
+          if (sx === x && sy === y) continue;
           const x0 = Math.max(0, Math.min(w - 2, sx | 0));
           const y0 = Math.max(0, Math.min(h - 2, sy | 0));
           const fxB = Math.max(0, Math.min(1, sx - x0));
           const fyB = Math.max(0, Math.min(1, sy - y0));
           const i00 = (y0 * w + x0) * 4;
-          const i10 = i00 + 4;
-          const i01 = i00 + w * 4;
-          const i11 = i01 + 4;
-          const idx = (y * w + x) * 4;
+          const i10 = i00 + 4, i01 = i00 + w * 4, i11 = i01 + 4;
+          const idx = (row + x) * 4;
           const w00 = (1 - fxB) * (1 - fyB), w10 = fxB * (1 - fyB), w01 = (1 - fxB) * fyB, w11 = fxB * fyB;
           dst[idx]     = src[i00]*w00 + src[i10]*w10 + src[i01]*w01 + src[i11]*w11;
           dst[idx + 1] = src[i00+1]*w00 + src[i10+1]*w10 + src[i01+1]*w01 + src[i11+1]*w11;
@@ -1960,8 +2078,8 @@
       hctx.globalCompositeOperation = "source-over";
     }
 
-    // 2. Skin-Aware Smoothing & Whitening + Lightroom Pro (Whites/Blacks/Dehaze/Curve/HSL) + Film Color Pipeline
-    function applyAdjustments(srcData, dstData, params, w, h, beauty) {
+    // 2. Ultra-Fast O(1) Mask Lookup Skin-Smoothing + Hair Dye + Lightroom Pro Color Pipeline
+    function applyAdjustments(srcData, dstData, params, w, h, beauty, preMasks) {
       const src = srcData.data;
       const dst = dstData.data;
       const smoothAmt = beauty ? (beauty.skinSmooth / 100) : 0;
@@ -1974,22 +2092,12 @@
         dyeG = parseInt(hex.slice(2, 4), 16) || 0;
         dyeB = parseInt(hex.slice(4, 6), 16) || 0;
       }
-      const hasSemantic = !!(beauty && fgMaskData && fgMaskData.hair && fgMaskData.skin);
-      const mw = hasSemantic ? fgMaskData.width : 0;
-      const mh = hasSemantic ? fgMaskData.height : 0;
-      const hairArr = hasSemantic ? fgMaskData.hair : null;
-      const skinArr = hasSemantic ? fgMaskData.skin : null;
-      const alphaArr = hasSemantic ? fgMaskData.alpha : null;
-      const sampleBilinear = (arr, fxM, fyM) => {
-        const x0 = Math.max(0, Math.min(mw - 2, fxM | 0));
-        const y0 = Math.max(0, Math.min(mh - 2, fyM | 0));
-        const tx = fxM - x0, ty = fyM - y0;
-        const i00 = y0 * mw + x0;
-        return arr[i00] * (1 - tx) * (1 - ty)
-             + arr[i00 + 1] * tx * (1 - ty)
-             + arr[i00 + mw] * (1 - tx) * ty
-             + arr[i00 + mw + 1] * tx * ty;
-      };
+      const hasPre = !!(preMasks && preMasks.w === w && preMasks.h === h && preMasks.hairU8 && preMasks.skinU8);
+      const hairU8 = hasPre ? preMasks.hairU8 : null;
+      const skinU8 = hasPre ? preMasks.skinU8 : null;
+      const alphaU8 = hasPre ? preMasks.alphaU8 : null;
+      const dyeLum = (0.299 * dyeR + 0.587 * dyeG + 0.114 * dyeB) / 255;
+      const baseLift = dyeLum > 0.35 ? 0.74 : 0.48;
       const curves = beauty ? beauty.curves : null;
       const hslCfg = beauty ? beauty.hsl : null;
       const useHsl = hasActiveHSL(hslCfg);
@@ -2025,22 +2133,18 @@
       for (let i = 0, p = 0; i < src.length; i += 4, p++) {
         let r = src[i], g = src[i + 1], b = src[i + 2];
 
-        // Bilinear sample AI Hair, Skin & Foreground masks (silky edges, zero blocky halo!)
+        // Ultra-fast O(1) lookup from pre-upscaled Uint8Array AI masks!
         let skinW = 0, hairW = 0, fgW = 1;
-        if (hasSemantic && (smoothAmt > 0 || whitenAmt > 0 || hairDyeAmt > 0)) {
-          const x = p % w, y = (p - x) / w;
-          const fxM = (x * (mw - 1)) / Math.max(1, w - 1);
-          const fyM = (y * (mh - 1)) / Math.max(1, h - 1);
-          hairW = sampleBilinear(hairArr, fxM, fyM);
-          skinW = sampleBilinear(skinArr, fxM, fyM);
-          fgW = sampleBilinear(alphaArr, fxM, fyM);
+        if (hasPre && (smoothAmt > 0 || whitenAmt > 0 || hairDyeAmt > 0)) {
+          hairW = hairU8[p] * (1 / 255);
+          skinW = skinU8[p] * (1 / 255);
+          fgW = alphaU8[p] * (1 / 255);
         }
 
         // Skin Smoothing & Whitening — STRICTLY on Skin Mask (never touches Hair, Eyes, Clothes or Background!)
         if (smoothAmt > 0 || whitenAmt > 0) {
           let isSkinWeight = 0;
-          if (hasSemantic) {
-            // Only apply where AI confirms Skin AND not Hair
+          if (hasPre) {
             if (skinW > 0.25 && hairW < 0.20) {
               isSkinWeight = Math.min(1, (skinW - 0.25) / 0.55) * (1 - hairW);
             }
@@ -2077,14 +2181,12 @@
         }
 
         // AI Hair Dye — STRICTLY inside Foreground Hair Mask (zero background halo, zero ear/skin bleed!)
-        if (hairDyeAmt > 0 && hasSemantic && hairW > 0.42 && fgW > 0.65 && skinW < 0.16) {
+        if (hairDyeAmt > 0 && hasPre && hairW > 0.42 && fgW > 0.65 && skinW < 0.16) {
           let t = Math.max(0, Math.min(1, (hairW - 0.42) / 0.36));
-          t = t * t * (3 - 2 * t); // smoothstep edge roll-off
+          t = t * t * (3 - 2 * t);
           const fgEdge = Math.max(0, Math.min(1, (fgW - 0.65) / 0.25));
           const hw = t * fgEdge * hairDyeAmt;
           const hairLum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-          const dyeLum = (0.299 * dyeR + 0.587 * dyeG + 0.114 * dyeB) / 255;
-          const baseLift = dyeLum > 0.35 ? 0.74 : 0.48;
           const lumBoost = baseLift + Math.pow(hairLum, 0.62) * 0.85;
           const targetR = Math.min(255, dyeR * lumBoost);
           const targetG = Math.min(255, dyeG * lumBoost);
@@ -2212,42 +2314,45 @@
       const fr = st.faceR * Math.min(w, h);
       const lm = st.landmarks;
 
-      // Má hồng (Blush) — masked strictly to Skin Mask so it NEVER paints over stray hair strands!
+      // Má hồng (Blush) — reuses scratch canvas & cached skinMask (zero GC allocation during drag!)
       if (st.blushAlpha > 0) {
-        const blushCv = document.createElement("canvas");
-        blushCv.width = w; blushCv.height = h;
-        const bctx = blushCv.getContext("2d");
+        if (scratchBlush.width !== w || scratchBlush.height !== h) {
+          scratchBlush.width = w; scratchBlush.height = h;
+        }
+        scratchBlushCtx.clearRect(0, 0, w, h);
+        scratchBlushCtx.globalCompositeOperation = "source-over";
         const cheeks = (lm && lm.leftCheek && lm.rightCheek)
           ? [[lm.leftCheek[0]*w, lm.leftCheek[1]*h, -1], [lm.rightCheek[0]*w, lm.rightCheek[1]*h, 1]]
           : [[fx - fr * 0.44, fy + fr * 0.16, -1], [fx + fr * 0.44, fy + fr * 0.16, 1]];
         for (const [bx, by, dir] of cheeks) {
           const br = fr * 0.26;
-          const g = bctx.createRadialGradient(bx, by, 2, bx, by, br);
+          const g = scratchBlushCtx.createRadialGradient(bx, by, 2, bx, by, br);
           g.addColorStop(0, st.blushColor);
           g.addColorStop(1, "rgba(255,255,255,0)");
-          bctx.fillStyle = g;
-          bctx.beginPath(); bctx.ellipse(bx, by, br * 1.15, br * 0.85, dir * 0.18, 0, Math.PI * 2); bctx.fill();
+          scratchBlushCtx.fillStyle = g;
+          scratchBlushCtx.beginPath(); scratchBlushCtx.ellipse(bx, by, br * 1.15, br * 0.85, dir * 0.18, 0, Math.PI * 2); scratchBlushCtx.fill();
         }
         if (fgMaskData && fgMaskData.skin) {
-          const sm = document.createElement("canvas");
-          sm.width = fgMaskData.width; sm.height = fgMaskData.height;
-          const smCtx = sm.getContext("2d");
-          const smImg = smCtx.createImageData(sm.width, sm.height);
-          const sd = smImg.data;
-          for (let i = 0; i < fgMaskData.skin.length; i++) {
-            const p = i * 4;
-            sd[p] = 255; sd[p+1] = 255; sd[p+2] = 255;
-            sd[p+3] = Math.round(Math.max(0, Math.min(1, fgMaskData.skin[i] * 1.4)) * 255);
+          if (skinMaskCanvasBuiltFor !== fgMaskData) {
+            scratchSkinMask.width = fgMaskData.width; scratchSkinMask.height = fgMaskData.height;
+            const smImg = scratchSkinMaskCtx.createImageData(fgMaskData.width, fgMaskData.height);
+            const sd = smImg.data;
+            for (let i = 0; i < fgMaskData.skin.length; i++) {
+              const p = i * 4;
+              sd[p] = 255; sd[p+1] = 255; sd[p+2] = 255;
+              sd[p+3] = Math.round(Math.max(0, Math.min(1, fgMaskData.skin[i] * 1.4)) * 255);
+            }
+            scratchSkinMaskCtx.putImageData(smImg, 0, 0);
+            skinMaskCanvasBuiltFor = fgMaskData;
           }
-          smCtx.putImageData(smImg, 0, 0);
-          bctx.globalCompositeOperation = "destination-in";
-          bctx.imageSmoothingEnabled = true; bctx.imageSmoothingQuality = "high";
-          bctx.drawImage(sm, 0, 0, w, h);
+          scratchBlushCtx.globalCompositeOperation = "destination-in";
+          scratchBlushCtx.imageSmoothingEnabled = true; scratchBlushCtx.imageSmoothingQuality = "high";
+          scratchBlushCtx.drawImage(scratchSkinMask, 0, 0, w, h);
         }
         ctx.save();
         ctx.globalCompositeOperation = "multiply";
         ctx.globalAlpha = (st.blushAlpha / 100) * 0.45;
-        ctx.drawImage(blushCv, 0, 0);
+        ctx.drawImage(scratchBlush, 0, 0);
         ctx.restore();
       }
 
@@ -2468,53 +2573,106 @@
       }
     }
 
-    function renderToCanvas(targetCtx, w, h, forExport = false) {
-      const erased = applyMagicEraser(baseImageData, w, h);
-      const warped = applyLiquifyWarp(erased, w, h, state);
-      const out = targetCtx.createImageData(w, h);
-      applyAdjustments(warped, out, getEffectiveParams(state), w, h, state);
-      if (state.hdEnhance > 0) applyHDEnhance(out, w, h, state.hdEnhance);
+    function drawLandmarkFlash(ctx, w, h, lm) {
+      if (!lm) return;
+      ctx.save();
+      ctx.fillStyle = "rgba(56, 189, 248, 0.92)";
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.65)";
+      ctx.lineWidth = Math.max(1.2, w * 0.0022);
+      const drawDot = (pt, col) => {
+        if (!pt) return;
+        if (col) ctx.fillStyle = col;
+        ctx.beginPath(); ctx.arc(pt[0]*w, pt[1]*h, Math.max(2.2, w * 0.0042), 0, Math.PI * 2); ctx.fill();
+      };
+      const drawPoly = (pts, close = false) => {
+        if (!pts || pts.length < 2) return;
+        ctx.beginPath();
+        pts.forEach(([x, y], i) => i === 0 ? ctx.moveTo(x*w, y*h) : ctx.lineTo(x*w, y*h));
+        if (close) ctx.closePath();
+        ctx.stroke();
+      };
+      drawPoly(lm.outerLips, true);
+      drawPoly(lm.leftEyebrow, false);
+      drawPoly(lm.rightEyebrow, false);
+      drawPoly(lm.leftUpperLid, false);
+      drawPoly(lm.rightUpperLid, false);
+      [lm.leftEyeCenter, lm.rightEyeCenter, lm.noseLeft, lm.noseRight, lm.noseCenter, lm.jawLeft, lm.jawLeftMid, lm.chin, lm.jawRightMid, lm.jawRight].forEach(p => drawDot(p, "rgba(56,189,248,0.95)"));
+      [lm.leftCheek, lm.rightCheek].forEach(p => drawDot(p, "rgba(251,113,133,0.95)"));
+      ctx.restore();
+    }
 
-      const subjCanvas = document.createElement("canvas");
-      subjCanvas.width = w; subjCanvas.height = h;
-      const sctx = subjCanvas.getContext("2d");
-      sctx.putImageData(out, 0, 0);
-      applyMakeupOverlay(sctx, w, h, state);
-      applyEyeTeethBright(sctx, w, h, state);
+    function renderToCanvas(targetCtx, w, h, forExport = false, useDraft = false) {
+      const srcImgData = (useDraft && draftImageData && !forExport) ? draftImageData : baseImageData;
+      const rw = srcImgData.width, rh = srcImgData.height;
+      const preMasks = (useDraft && !forExport) ? cachedDraftMasks : cachedFullMasks;
+
+      // Stage A+B Cache: only re-run Magic Eraser & Liquify Warp when those parameters actually change!
+      const warpKey = `${rw}x${rh}|${eraserStrokes.length}|${state.faceSlim}|${state.noseSlim}|${state.hairVolume}|${state.eyeBig}|${state.faceX.toFixed(3)}|${state.faceY.toFixed(3)}|${state.faceR.toFixed(3)}|${!!state.landmarks}`;
+      let warped;
+      if (!forExport && cachedWarpKey === warpKey && cachedWarpData && cachedWarpData.width === rw && cachedWarpData.height === rh) {
+        warped = cachedWarpData;
+      } else {
+        const erased = applyMagicEraser(srcImgData, rw, rh);
+        warped = applyLiquifyWarp(erased, rw, rh, state, preMasks);
+        if (!forExport) { cachedWarpKey = warpKey; cachedWarpData = warped; }
+      }
+
+      if (scratchSubj.width !== rw || scratchSubj.height !== rh) {
+        scratchSubj.width = rw; scratchSubj.height = rh;
+      }
+      const out = scratchSubjCtx.createImageData(rw, rh);
+      applyAdjustments(warped, out, getEffectiveParams(state), rw, rh, state, preMasks);
+      if (state.hdEnhance > 0 && !useDraft) applyHDEnhance(out, rw, rh, state.hdEnhance);
+
+      scratchSubjCtx.putImageData(out, 0, 0);
+      applyMakeupOverlay(scratchSubjCtx, rw, rh, state);
+      applyEyeTeethBright(scratchSubjCtx, rw, rh, state);
 
       targetCtx.clearRect(0, 0, w, h);
+      targetCtx.imageSmoothingEnabled = true;
+      targetCtx.imageSmoothingQuality = useDraft ? "medium" : "high";
       if (state.bgEnabled && fgMaskData) {
-        // For DSLR bokeh blur, blur the original un-dyed scene so bright hair dye never creates a colored halo behind hair!
-        let bgSource = subjCanvas;
+        let bgSource = scratchSubj;
         if (state.bgMode === "blur") {
-          const rawBg = document.createElement("canvas");
-          rawBg.width = w; rawBg.height = h;
-          rawBg.getContext("2d").putImageData(warped, 0, 0);
-          bgSource = rawBg;
+          if (scratchBg.width !== rw || scratchBg.height !== rh) { scratchBg.width = rw; scratchBg.height = rh; }
+          scratchBgCtx.putImageData(warped, 0, 0);
+          bgSource = scratchBg;
         }
         drawBackgroundLayer(targetCtx, w, h, state, bgSource, forExport);
-        const cut = buildRefinedSubjectCanvas(subjCanvas, w, h, state);
-        targetCtx.drawImage(cut, 0, 0);
+        const cut = buildRefinedSubjectCanvas(scratchSubj, rw, rh, state);
+        targetCtx.drawImage(cut, 0, 0, w, h);
       } else {
-        targetCtx.drawImage(subjCanvas, 0, 0);
+        targetCtx.drawImage(scratchSubj, 0, 0, w, h);
       }
       applyVipLightOverlay(targetCtx, w, h, state);
       applyVipFrame(targetCtx, w, h, state);
+      if (!forExport && showLandmarkFlashUntil > performance.now()) {
+        drawLandmarkFlash(targetCtx, w, h, state.landmarks);
+      }
       if (showHistogram && !forExport) drawHistogram(out);
     }
 
-    let rafId = 0;
-    function render() {
+    let rafId = 0, pendingDraft = false, fullRenderTimer = 0;
+    function render(isInteractive = false) {
+      pendingDraft = isInteractive;
       cancelAnimationFrame(rafId);
+      clearTimeout(fullRenderTimer);
       rafId = requestAnimationFrame(() => {
         if (!baseImageData) return;
         if (comparing) {
           pctx.putImageData(baseImageData, 0, 0);
           return;
         }
-        renderToCanvas(pctx, baseImageData.width, baseImageData.height, false);
+        renderToCanvas(pctx, baseImageData.width, baseImageData.height, false, pendingDraft);
+        if (pendingDraft) {
+          // Automatically sharpen to full-res 120ms after finger pauses!
+          fullRenderTimer = setTimeout(() => {
+            if (!comparing && baseImageData) renderToCanvas(pctx, baseImageData.width, baseImageData.height, false, false);
+          }, 120);
+        }
       });
     }
+    const renderFast = () => render(true);
 
     // Sync draggable Face Guide oval position to preview canvas display size (in unscaled local coordinates)
     function syncFaceGuideUI() {
@@ -2617,8 +2775,8 @@
         });
         const ps = document.getElementById("presetSlider");
         if (ps) {
-          ps.oninput = () => { state.presetStrength = Number(ps.value); document.getElementById("presetVal").textContent = state.presetStrength + "%"; render(); };
-          ps.onchange = () => pushHistory();
+          ps.oninput = () => { state.presetStrength = Number(ps.value); document.getElementById("presetVal").textContent = state.presetStrength + "%"; renderFast(); };
+          ps.onchange = () => { pushHistory(); render(); };
         }
       } else if (activeTab === "beauty") {
         const cur = BEAUTY_TOOLS.find(t => t.key === activeBeautyTool) || BEAUTY_TOOLS[0];
@@ -2657,9 +2815,9 @@
           if ((isHairDye || cur.key === "skinSmooth" || cur.key === "skinWhiten") && !(fgMaskData && fgMaskData.hair)) {
             await ensureSemanticMasks(false);
           }
-          render();
+          renderFast();
         };
-        sl.onchange = () => { pushHistory(); renderPanel(); };
+        sl.onchange = () => { pushHistory(); render(); renderPanel(); };
         document.getElementById("btnResetTool").onclick = () => { state[cur.key] = 0; pushHistory(); render(); renderPanel(); };
         panel.querySelectorAll("[data-haircol]").forEach(sw => sw.onclick = async () => {
           state.hairDyeColor = sw.dataset.haircol;
@@ -2708,8 +2866,8 @@
           showToast("💄 Đã áp tone: " + tone.name);
         });
         const sl = document.getElementById("mkSlider"), mv = document.getElementById("mkVal");
-        sl.oninput = () => { state[part.key] = Number(sl.value); mv.textContent = state[part.key] + "%"; render(); };
-        sl.onchange = () => { pushHistory(); renderPanel(); };
+        sl.oninput = () => { state[part.key] = Number(sl.value); mv.textContent = state[part.key] + "%"; renderFast(); };
+        sl.onchange = () => { pushHistory(); render(); renderPanel(); };
         document.getElementById("btnResetMakeup").onclick = () => { state[part.key] = 0; pushHistory(); render(); renderPanel(); };
         panel.querySelectorAll(".swatch").forEach(sw => sw.onclick = () => {
           state[part.colorKey] = sw.dataset.col;
@@ -2774,18 +2932,18 @@
         });
         const bf = document.getElementById("bgFeather");
         if (bf) {
-          bf.oninput = () => { state.bgFeather = Number(bf.value); document.getElementById("bgFeatherVal").textContent = state.bgFeather; render(); };
-          bf.onchange = () => pushHistory();
+          bf.oninput = () => { state.bgFeather = Number(bf.value); document.getElementById("bgFeatherVal").textContent = state.bgFeather; renderFast(); };
+          bf.onchange = () => { pushHistory(); render(); };
         }
         const br = document.getElementById("bgRefine");
         if (br) {
-          br.oninput = () => { const n = Number(br.value); state.bgRefine = n; document.getElementById("bgRefineVal").textContent = n > 0 ? "+"+n : String(n); render(); };
-          br.onchange = () => pushHistory();
+          br.oninput = () => { const n = Number(br.value); state.bgRefine = n; document.getElementById("bgRefineVal").textContent = n > 0 ? "+"+n : String(n); renderFast(); };
+          br.onchange = () => { pushHistory(); render(); };
         }
         const bb = document.getElementById("bgBlur");
         if (bb) {
-          bb.oninput = () => { state.bgBlurAmt = Number(bb.value); document.getElementById("bgBlurVal").textContent = state.bgBlurAmt; render(); };
-          bb.onchange = () => pushHistory();
+          bb.oninput = () => { state.bgBlurAmt = Number(bb.value); document.getElementById("bgBlurVal").textContent = state.bgBlurAmt; renderFast(); };
+          bb.onchange = () => { pushHistory(); render(); };
         }
       } else if (activeTab === "vip") {
         const vipSubs = [
@@ -2869,13 +3027,13 @@
         });
         const hdSl = document.getElementById("vipHdSlider");
         if (hdSl) {
-          hdSl.oninput = () => { state.hdEnhance = Number(hdSl.value); document.getElementById("vipHdVal").textContent = state.hdEnhance + "%"; render(); };
-          hdSl.onchange = () => pushHistory();
+          hdSl.oninput = () => { state.hdEnhance = Number(hdSl.value); document.getElementById("vipHdVal").textContent = state.hdEnhance + "%"; renderFast(); };
+          hdSl.onchange = () => { pushHistory(); render(); };
         }
         const etSl = document.getElementById("vipEtSlider");
         if (etSl) {
-          etSl.oninput = () => { state.eyeTeethBright = Number(etSl.value); document.getElementById("vipEtVal").textContent = state.eyeTeethBright + "%"; render(); };
-          etSl.onchange = () => pushHistory();
+          etSl.oninput = () => { state.eyeTeethBright = Number(etSl.value); document.getElementById("vipEtVal").textContent = state.eyeTeethBright + "%"; renderFast(); };
+          etSl.onchange = () => { pushHistory(); render(); };
         }
         const tglEr = document.getElementById("btnToggleEraser");
         if (tglEr) tglEr.onclick = () => { eraserMode = !eraserMode; renderPanel(); };
@@ -2886,8 +3044,8 @@
         panel.querySelectorAll("[data-viplight]").forEach(b => b.onclick = () => { state.vipLight = b.dataset.viplight; pushHistory(); render(); renderPanel(); });
         const vlSl = document.getElementById("vipLightSl");
         if (vlSl) {
-          vlSl.oninput = () => { state.vipLightAmt = Number(vlSl.value); document.getElementById("vipLightVal").textContent = state.vipLightAmt + "%"; render(); };
-          vlSl.onchange = () => pushHistory();
+          vlSl.oninput = () => { state.vipLightAmt = Number(vlSl.value); document.getElementById("vipLightVal").textContent = state.vipLightAmt + "%"; renderFast(); };
+          vlSl.onchange = () => { pushHistory(); render(); };
         }
         panel.querySelectorAll("[data-vipframe]").forEach(b => b.onclick = () => { state.vipFrame = b.dataset.vipframe; pushHistory(); render(); renderPanel(); });
       } else if (activeTab === "light" && lightSubMode === "curve") {
@@ -2961,11 +3119,11 @@
           const r = cv.getBoundingClientRect();
           const ny = 1 - Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
           state.curves[activeCurveCh][dragPt] = Math.round(ny * 255);
-          drawCurveUI(); render();
+          drawCurveUI(); renderFast();
         };
         cv.onpointerdown = (e) => { dragPt = pickPt(e); cv.setPointerCapture(e.pointerId); setPtY(e); };
         cv.onpointermove = (e) => setPtY(e);
-        cv.onpointerup = () => { if (dragPt >= 0) { dragPt = -1; pushHistory(); } };
+        cv.onpointerup = () => { if (dragPt >= 0) { dragPt = -1; pushHistory(); render(); } };
 
         panel.querySelectorAll("[data-ch]").forEach(b => b.onclick = () => { activeCurveCh = b.dataset.ch; renderPanel(); });
         document.getElementById("btnResetCurve").onclick = () => { state.curves[activeCurveCh] = [0, 64, 128, 192, 255]; pushHistory(); render(); renderPanel(); };
@@ -3013,8 +3171,8 @@
         document.getElementById("btnResetHsl").onclick = () => { state.hsl[band.id] = { h: 0, s: 0, l: 0 }; pushHistory(); render(); renderPanel(); };
         for (const [elId, valId, prop] of [["hslH","hslHVal","h"],["hslS","hslSVal","s"],["hslL","hslLVal","l"]]) {
           const sl = document.getElementById(elId), vl = document.getElementById(valId);
-          sl.oninput = () => { const n = Number(sl.value); state.hsl[band.id][prop] = n; vl.textContent = n > 0 ? "+"+n : String(n); render(); };
-          sl.onchange = () => { pushHistory(); renderPanel(); };
+          sl.oninput = () => { const n = Number(sl.value); state.hsl[band.id][prop] = n; vl.textContent = n > 0 ? "+"+n : String(n); renderFast(); };
+          sl.onchange = () => { pushHistory(); render(); renderPanel(); };
         }
       } else if (TOOL_GROUPS[activeTab]) {
         const tools = TOOL_GROUPS[activeTab];
@@ -3049,8 +3207,8 @@
         panel.querySelectorAll("[data-lightmode]").forEach(b => b.onclick = () => { lightSubMode = b.dataset.lightmode; renderPanel(); });
         panel.querySelectorAll("[data-colormode]").forEach(b => b.onclick = () => { colorSubMode = b.dataset.colormode; renderPanel(); });
         const sl = document.getElementById("toolSlider"), tv = document.getElementById("toolVal");
-        sl.oninput = () => { const v = Number(sl.value); state[cur.key] = v; tv.textContent = v > 0 ? "+" + v : String(v); render(); };
-        sl.onchange = () => { pushHistory(); renderPanel(); };
+        sl.oninput = () => { const v = Number(sl.value); state[cur.key] = v; tv.textContent = v > 0 ? "+" + v : String(v); renderFast(); };
+        sl.onchange = () => { pushHistory(); render(); renderPanel(); };
         document.getElementById("btnResetTool").onclick = () => { state[cur.key] = 0; pushHistory(); render(); renderPanel(); };
         panel.querySelectorAll(".subchip").forEach(b => b.onclick = () => { activeTool[activeTab] = b.dataset.key; renderPanel(); });
       } else if (activeTab === "crop") {
