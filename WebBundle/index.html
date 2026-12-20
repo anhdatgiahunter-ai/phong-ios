@@ -535,16 +535,32 @@
         const seg = await getMediaPipeSegmenter();
         const res = seg.segment(canvas);
         if (!res || !res.confidenceMasks || res.confidenceMasks.length === 0) return null;
-        // Class 0 is Background probability (0..1) -> foreground alpha = 1 - bgProb
+        // 6-class Selfie Multiclass masks:
+        // 0: Background, 1: Hair, 2: Body-skin, 3: Face-skin, 4: Clothes, 5: Accessories
         const bgMask = res.confidenceMasks[0];
         const mw = bgMask.width, mh = bgMask.height;
+        const len = mw * mh;
         const bgFloat = bgMask.getAsFloat32Array();
-        const alpha = new Float32Array(mw * mh);
-        for (let i = 0; i < alpha.length; i++) {
+        const hairFloat = res.confidenceMasks[1] ? res.confidenceMasks[1].getAsFloat32Array() : null;
+        const bodySkinFloat = res.confidenceMasks[2] ? res.confidenceMasks[2].getAsFloat32Array() : null;
+        const faceSkinFloat = res.confidenceMasks[3] ? res.confidenceMasks[3].getAsFloat32Array() : null;
+
+        const alpha = new Float32Array(len);
+        const hair = new Float32Array(len);
+        const skin = new Float32Array(len);
+        for (let i = 0; i < len; i++) {
           alpha[i] = Math.max(0, Math.min(1, 1.0 - bgFloat[i]));
+          const hVal = hairFloat ? Math.max(0, Math.min(1, hairFloat[i])) : 0;
+          const sVal = Math.max(
+            bodySkinFloat ? bodySkinFloat[i] : 0,
+            faceSkinFloat ? faceSkinFloat[i] : 0
+          );
+          hair[i] = hVal;
+          // Strictly exclude hair from skin mask so skin edits NEVER touch hair!
+          skin[i] = Math.max(0, Math.min(1, sVal * (1.0 - hVal)));
         }
         res.close();
-        return { width: mw, height: mh, alpha };
+        return { width: mw, height: mh, alpha, hair, skin };
       } catch (err) {
         console.warn("MediaPipe ImageSegmenter error:", err);
         return null;
@@ -660,6 +676,7 @@
       hsl: makeDefaultHSL(),
       // Beauty & Reshape
       skinSmooth: 0, skinWhiten: 0, faceSlim: 0, noseSlim: 0, eyeBig: 0, hairVolume: 0,
+      hairDyeAmt: 0, hairDyeColor: "#6b4423",
       // Makeup
       makeupTone: "none",
       lipAlpha: 0, lipColor: "#c93b4b",
@@ -778,10 +795,23 @@
     const BEAUTY_TOOLS = [
       { key: "skinSmooth", label: "Mịn da", icon: "✨", min: 0, max: 100 },
       { key: "skinWhiten", label: "Trắng da", icon: "🤍", min: 0, max: 100 },
+      { key: "hairDyeAmt", label: "Màu tóc", icon: "🎨", min: 0, max: 100 },
+      { key: "hairVolume", label: "Tóc dày", icon: "💇", min: 0, max: 100 },
       { key: "faceSlim", label: "Bóp mặt", icon: "💎", min: 0, max: 100 },
       { key: "noseSlim", label: "Chỉnh mũi", icon: "👃", min: 0, max: 100 },
-      { key: "hairVolume", label: "Tóc dày", icon: "💇", min: 0, max: 100 },
       { key: "eyeBig", label: "Mắt to", icon: "👁", min: 0, max: 100 }
+    ];
+
+    const HAIR_COLORS = [
+      { name: "Nâu Tây", color: "#6b4423" },
+      { name: "Trà sữa", color: "#a67c52" },
+      { name: "Bạch kim", color: "#e5d4a8" },
+      { name: "Đỏ rượu", color: "#8a1c32" },
+      { name: "Hồng khói", color: "#e07aa0" },
+      { name: "Xanh khói", color: "#3b6e8c" },
+      { name: "Tím khói", color: "#6e4e94" },
+      { name: "Xanh rêu", color: "#3d6b4c" },
+      { name: "Đen tuyền", color: "#141418" }
     ];
 
     const MAKEUP_TONES = [
@@ -851,7 +881,7 @@
     let workCanvas = document.createElement("canvas");
     let workCtx = workCanvas.getContext("2d", { willReadFrequently: true });
     let baseImageData = null;
-    let fgMaskData = null; // { width, height, alpha: Float32Array(0..1) }
+    let fgMaskData = null; // { width, height, alpha, hair, skin }
     let bgCustomImg = null;
     let samplePhotos = [];
     let activePhotoIdx = 0;
@@ -1379,8 +1409,28 @@
         syncFaceGuideUI();
         if (activeTab === "presets" || activeTab === "cutout") renderPanel();
         autoDetectFace(false);
+        // Pre-compute AI 6-class Hair & Skin masks silently in background so Skin edits & Hair Dye are 100% isolated!
+        ensureSemanticMasks(false);
       };
       img.src = url;
+    }
+
+    let maskInFlight = null;
+    async function ensureSemanticMasks(announce = false) {
+      if (fgMaskData && fgMaskData.hair && fgMaskData.skin) return fgMaskData;
+      if (maskInFlight) return maskInFlight;
+      if (!window.__phongRunSegmenter || !baseImageData) return null;
+      if (announce) showToast("🤖 AI đang phân tách vùng Tóc & Da…");
+      maskInFlight = window.__phongRunSegmenter(workCanvas).then(seg => {
+        maskInFlight = null;
+        if (seg) {
+          fgMaskData = seg;
+          render();
+          if (announce) showToast("✓ Đã phân tách chuẩn vùng Tóc & Da");
+        }
+        return seg;
+      }).catch(() => { maskInFlight = null; return null; });
+      return maskInFlight;
     }
 
     // AI Background Removal (Apple Vision Neural Engine on iPhone + MediaPipe Selfie Multiclass 6-class offline!)
@@ -1763,6 +1813,19 @@
       const dst = dstData.data;
       const smoothAmt = beauty ? (beauty.skinSmooth / 100) : 0;
       const whitenAmt = beauty ? (beauty.skinWhiten / 100) : 0;
+      const hairDyeAmt = beauty ? ((beauty.hairDyeAmt || 0) / 100) : 0;
+      let dyeR = 107, dyeG = 68, dyeB = 35;
+      if (hairDyeAmt > 0 && beauty && beauty.hairDyeColor) {
+        const hex = beauty.hairDyeColor.replace("#", "");
+        dyeR = parseInt(hex.slice(0, 2), 16) || 0;
+        dyeG = parseInt(hex.slice(2, 4), 16) || 0;
+        dyeB = parseInt(hex.slice(4, 6), 16) || 0;
+      }
+      const hasSemantic = !!(beauty && fgMaskData && fgMaskData.hair && fgMaskData.skin);
+      const mw = hasSemantic ? fgMaskData.width : 0;
+      const mh = hasSemantic ? fgMaskData.height : 0;
+      const hairArr = hasSemantic ? fgMaskData.hair : null;
+      const skinArr = hasSemantic ? fgMaskData.skin : null;
       const curves = beauty ? beauty.curves : null;
       const hslCfg = beauty ? beauty.hsl : null;
       const useHsl = hasActiveHSL(hslCfg);
@@ -1798,11 +1861,33 @@
       for (let i = 0, p = 0; i < src.length; i += 4, p++) {
         let r = src[i], g = src[i + 1], b = src[i + 2];
 
-        // Skin detection (YCbCr skin range) for Skin Smoothing & Whitening
+        // Sample AI Hair & Skin masks (strictly separating Hair vs Skin!)
+        let skinW = 0, hairW = 0;
+        if (hasSemantic && (smoothAmt > 0 || whitenAmt > 0 || hairDyeAmt > 0)) {
+          const x = p % w, y = (p - x) / w;
+          const mx = Math.min(mw - 1, Math.floor((x * mw) / w));
+          const my = Math.min(mh - 1, Math.floor((y * mh) / h));
+          const mIdx = my * mw + mx;
+          hairW = hairArr[mIdx];
+          skinW = skinArr[mIdx];
+        }
+
+        // Skin Smoothing & Whitening — STRICTLY on Skin Mask (never touches Hair, Eyes, Clothes or Background!)
         if (smoothAmt > 0 || whitenAmt > 0) {
-          const cb = 128 - 0.1687 * r - 0.3313 * g + 0.5 * b;
-          const cr = 128 + 0.5 * r - 0.4187 * g - 0.0813 * b;
-          if (r > 70 && g > 40 && b > 25 && r > g && r > b && cb >= 75 && cb <= 130 && cr >= 130 && cr <= 178) {
+          let isSkinWeight = 0;
+          if (hasSemantic) {
+            // Only apply where AI confirms Skin AND not Hair
+            if (skinW > 0.25 && hairW < 0.20) {
+              isSkinWeight = Math.min(1, (skinW - 0.25) / 0.55) * (1 - hairW);
+            }
+          } else {
+            const cb = 128 - 0.1687 * r - 0.3313 * g + 0.5 * b;
+            const cr = 128 + 0.5 * r - 0.4187 * g - 0.0813 * b;
+            if (r > 85 && g > 50 && b > 30 && r > g && r > b && cb >= 78 && cb <= 127 && cr >= 133 && cr <= 174) {
+              isSkinWeight = 1;
+            }
+          }
+          if (isSkinWeight > 0.02) {
             if (smoothAmt > 0) {
               const x = p % w, y = (p - x) / w;
               if (x > 2 && x < w - 3 && y > 2 && y < h - 3) {
@@ -1811,10 +1896,9 @@
                 const avgR = (src[iL] + src[iR] + src[iU] + src[iD] + r) * 0.2;
                 const avgG = (src[iL+1] + src[iR+1] + src[iU+1] + src[iD+1] + g) * 0.2;
                 const avgB = (src[iL+2] + src[iR+2] + src[iU+2] + src[iD+2] + b) * 0.2;
-                // Edge-preserving bilateral weight (keeps eyes/brows crisp!)
                 const diff = Math.abs(r - avgR) + Math.abs(g - avgG) + Math.abs(b - avgB);
                 if (diff < 65) {
-                  const k = smoothAmt * (1 - diff / 65) * 0.82;
+                  const k = smoothAmt * isSkinWeight * (1 - diff / 65) * 0.85;
                   r = r + (avgR - r) * k;
                   g = g + (avgG - g) * k;
                   b = b + (avgB - b) * k;
@@ -1822,10 +1906,24 @@
               }
             }
             if (whitenAmt > 0) {
-              const lift = whitenAmt * 26;
+              const lift = whitenAmt * isSkinWeight * 28;
               r += lift * 1.04; g += lift * 0.99; b += lift * 1.02;
             }
           }
+        }
+
+        // AI Hair Dye — STRICTLY on Hair Mask (preserves natural hair shine/strands, zero bleed onto face/skin/clothes!)
+        if (hairDyeAmt > 0 && hasSemantic && hairW > 0.22 && skinW < 0.25) {
+          const hw = Math.min(1, (hairW - 0.22) / 0.52) * hairDyeAmt;
+          // Preserve hair strand texture & specular shine by modulating dye color with original hair luminance
+          const hairLum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+          const lumBoost = 0.28 + hairLum * 1.35;
+          const targetR = Math.min(255, dyeR * lumBoost);
+          const targetG = Math.min(255, dyeG * lumBoost);
+          const targetB = Math.min(255, dyeB * lumBoost);
+          r = r + (targetR - r) * hw * 0.88;
+          g = g + (targetG - g) * hw * 0.88;
+          b = b + (targetB - b) * hw * 0.88;
         }
 
         r *= expMult; g *= expMult; b *= expMult;
@@ -2313,17 +2411,23 @@
       } else if (activeTab === "beauty") {
         const cur = BEAUTY_TOOLS.find(t => t.key === activeBeautyTool) || BEAUTY_TOOLS[0];
         const val = state[cur.key];
+        const isHairDye = cur.key === "hairDyeAmt";
+        const activeHairObj = HAIR_COLORS.find(c => c.color === state.hairDyeColor) || HAIR_COLORS[0];
         panel.innerHTML = `
           <div>
             <div class="slider-header">
-              <span class="slider-title">${cur.label}</span>
+              <span class="slider-title">${cur.label}${isHairDye ? ` — ${activeHairObj.name} (AI tách riêng tóc)` : (cur.key === "skinSmooth" || cur.key === "skinWhiten") ? " (AI chỉ chỉnh vùng da)" : ""}</span>
               <div style="display:flex;align-items:center;gap:6px;">
                 <button class="reset-link" id="btnResetTool">Đặt lại</button>
-                <span class="slider-val" style="color:var(--pink)" id="toolVal">${val}</span>
+                <span class="slider-val" style="color:var(--pink)" id="toolVal">${val}${isHairDye ? "%" : ""}</span>
               </div>
             </div>
             <input type="range" class="ios-slider" id="toolSlider" min="${cur.min}" max="${cur.max}" value="${val}">
           </div>
+          ${isHairDye ? `
+          <div class="swatches">
+            ${HAIR_COLORS.map(c => `<button class="swatch ${state.hairDyeColor === c.color ? "active" : ""}" style="background:${c.color}" data-haircol="${c.color}" title="${c.name}"></button>`).join("")}
+          </div>` : ""}
           <div class="subtools">
             ${BEAUTY_TOOLS.map(t => `
               <button class="subchip ${t.key === cur.key ? "beauty-active" : ""} ${state[t.key] > 0 ? "modified" : ""}" data-key="${t.key}">
@@ -2335,9 +2439,22 @@
           </div>
         `;
         const sl = document.getElementById("toolSlider"), tv = document.getElementById("toolVal");
-        sl.oninput = () => { state[cur.key] = Number(sl.value); tv.textContent = state[cur.key]; render(); };
+        sl.oninput = async () => {
+          state[cur.key] = Number(sl.value);
+          tv.textContent = state[cur.key] + (isHairDye ? "%" : "");
+          if ((isHairDye || cur.key === "skinSmooth" || cur.key === "skinWhiten") && !(fgMaskData && fgMaskData.hair)) {
+            await ensureSemanticMasks(false);
+          }
+          render();
+        };
         sl.onchange = () => { pushHistory(); renderPanel(); };
         document.getElementById("btnResetTool").onclick = () => { state[cur.key] = 0; pushHistory(); render(); renderPanel(); };
+        panel.querySelectorAll("[data-haircol]").forEach(sw => sw.onclick = async () => {
+          state.hairDyeColor = sw.dataset.haircol;
+          if (state.hairDyeAmt === 0) state.hairDyeAmt = 75;
+          if (!(fgMaskData && fgMaskData.hair)) await ensureSemanticMasks(true);
+          pushHistory(); render(); renderPanel();
+        });
         panel.querySelectorAll(".subchip").forEach(b => b.onclick = () => { activeBeautyTool = b.dataset.key; renderPanel(); });
       } else if (activeTab === "makeup") {
         const part = MAKEUP_PARTS.find(p => p.key === activeMakeupPart) || MAKEUP_PARTS[0];
