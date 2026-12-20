@@ -410,6 +410,56 @@
     }
     .eraser-hint.show { display: block; }
 
+    /* Segmented Sub-Tab Switcher (Lightroom Mobile style: Cơ bản | Đường cong, Cơ bản | Trộn HSL) */
+    .seg-bar {
+      display: inline-flex; background: var(--surface-2);
+      border: 0.5px solid var(--border); border-radius: 999px;
+      padding: 2px; gap: 2px;
+    }
+    .seg-btn {
+      border: none; background: transparent; color: var(--text-dim);
+      font-size: 10.5px; font-weight: 600; padding: 3px 10px;
+      border-radius: 999px; cursor: pointer; transition: all 0.14s;
+    }
+    .seg-btn.active { background: var(--text); color: #09090b; }
+
+    /* Export Bottom Sheet Modal (iOS native sheet feel) */
+    .sheet-backdrop {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.62);
+      backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+      display: none; align-items: flex-end; justify-content: center;
+      z-index: 40;
+    }
+    .sheet-backdrop.show { display: flex; }
+    .sheet {
+      width: 100%; max-width: 440px;
+      background: #16161b; border-top: 0.5px solid var(--border-strong);
+      border-radius: 20px 20px 0 0;
+      padding: 14px 16px calc(16px + var(--safe-bottom));
+      display: flex; flex-direction: column; gap: 12px;
+      box-shadow: 0 -12px 40px rgba(0,0,0,0.6);
+    }
+    .sheet-handle {
+      width: 36px; height: 4px; border-radius: 999px;
+      background: rgba(255,255,255,0.22); margin: 0 auto -2px;
+    }
+    .sheet-title {
+      font-size: 14px; font-weight: 700; text-align: center; color: var(--text);
+    }
+    .sheet-opt {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 10px 12px; border-radius: 12px;
+      background: var(--surface-2); border: 0.5px solid var(--border);
+      font-size: 12.5px; color: var(--text);
+    }
+    .sheet-actions { display: flex; gap: 8px; margin-top: 2px; }
+    .sheet-btn {
+      flex: 1; height: 40px; border-radius: 12px; border: none;
+      font-size: 13px; font-weight: 700; cursor: pointer;
+    }
+    .sheet-cancel { background: var(--surface-3); color: var(--text-dim); }
+    .sheet-confirm { background: var(--accent); color: #09090b; }
+
     .toast {
       position: fixed; left: 50%; bottom: 205px; transform: translateX(-50%) translateY(8px);
       background: rgba(24,24,29,0.94); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
@@ -511,14 +561,6 @@
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/></svg>
         <span>Ánh sáng</span>
       </button>
-      <button class="tab-btn" data-tab="curve">
-        <svg viewBox="0 0 24 24"><path d="M3 20C8 20 8 4 21 4"/><circle cx="7" cy="17" r="1.5"/><circle cx="17" cy="7" r="1.5"/></svg>
-        <span>Đường cong</span>
-      </button>
-      <button class="tab-btn" data-tab="hsl">
-        <svg viewBox="0 0 24 24"><circle cx="9" cy="9" r="5"/><circle cx="15" cy="9" r="5"/><circle cx="12" cy="15" r="5"/></svg>
-        <span>Trộn HSL</span>
-      </button>
       <button class="tab-btn" data-tab="color">
         <svg viewBox="0 0 24 24"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
         <span>Màu sắc</span>
@@ -538,6 +580,30 @@
     </nav>
   </div>
 
+  <div class="sheet-backdrop" id="exportSheet">
+    <div class="sheet">
+      <div class="sheet-handle"></div>
+      <div class="sheet-title">Xuất ảnh PHONG PRO</div>
+      <div class="sheet-opt">
+        <span>Định dạng tệp</span>
+        <div class="seg-bar" id="expFmtBar">
+          <button class="seg-btn active" data-expfmt="jpg">JPEG 95%</button>
+          <button class="seg-btn" data-expfmt="png">PNG (Gốc)</button>
+        </div>
+      </div>
+      <div class="sheet-opt">
+        <span>Độ phân giải</span>
+        <div class="seg-bar" id="expResBar">
+          <button class="seg-btn active" data-expres="1">Chuẩn</button>
+          <button class="seg-btn" data-expres="2">HD 2×</button>
+        </div>
+      </div>
+      <div class="sheet-actions">
+        <button class="sheet-btn sheet-cancel" id="btnExpCancel">Hủy</button>
+        <button class="sheet-btn sheet-confirm" id="btnExpSave">Lưu ảnh ngay</button>
+      </div>
+    </div>
+  </div>
   <div class="toast" id="toast"></div>
   <input type="file" id="fileInput" accept="image/*">
   <input type="file" id="bgFileInput" accept="image/*" style="display:none;">
@@ -926,15 +992,17 @@
     ];
 
     let state = { ...DEFAULT_STATE };
-    let history = [JSON.stringify(state)];
-    let historyIdx = 0;
     let activeTab = "presets";
     let activePresetCat = "all";
     let activeBeautyTool = "skinSmooth";
     let activeMakeupPart = "lipAlpha";
     let activeCurveCh = "rgb";
     let activeHslBand = "orange";
+    let lightSubMode = "basic"; // "basic" | "curve"
+    let colorSubMode = "basic"; // "basic" | "hsl"
     let activeVipSub = "hd";
+    let exportFmt = "jpg";
+    let exportScale = 1;
     let eraserMode = false;
     let eraserStrokes = []; // array of { x, y, r } normalized in 0..1
     let showHistogram = false;
@@ -969,8 +1037,21 @@
       showToast._t = setTimeout(() => toastEl.classList.remove("show"), 1900);
     }
 
+    function snapshotState() {
+      return JSON.stringify({ state, eraserStrokes });
+    }
+
+    function restoreSnapshot(snapStr) {
+      const parsed = JSON.parse(snapStr);
+      state = parsed.state;
+      eraserStrokes = parsed.eraserStrokes || [];
+    }
+
+    let history = [snapshotState()];
+    let historyIdx = 0;
+
     function pushHistory() {
-      const snap = JSON.stringify(state);
+      const snap = snapshotState();
       if (history[historyIdx] === snap) return;
       history = history.slice(0, historyIdx + 1);
       history.push(snap);
@@ -1174,8 +1255,9 @@
     const endPtr = (e) => {
       if (panStart && panStart.erasing) {
         panStart = null;
+        pushHistory();
         render();
-        showToast("🪄 Đã xóa vùng đã tô");
+        showToast("Đã xóa vùng đã tô");
         return;
       }
       activePtrs.delete(e.pointerId);
@@ -1976,18 +2058,19 @@
           }
         }
 
-        // AI Hair Dye — STRICTLY on Hair Mask (preserves natural hair shine/strands, zero bleed onto face/skin/clothes!)
-        if (hairDyeAmt > 0 && hasSemantic && hairW > 0.22 && skinW < 0.25) {
-          const hw = Math.min(1, (hairW - 0.22) / 0.52) * hairDyeAmt;
-          // Preserve hair strand texture & specular shine by modulating dye color with original hair luminance
+        // AI Hair Dye — STRICTLY on Hair Mask (adaptive salon-dye luminance lift so pastel/bright shades pop vividly even on jet-black hair!)
+        if (hairDyeAmt > 0 && hasSemantic && hairW > 0.20 && skinW < 0.25) {
+          const hw = Math.min(1, (hairW - 0.20) / 0.50) * hairDyeAmt;
           const hairLum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-          const lumBoost = 0.28 + hairLum * 1.35;
+          const dyeLum = (0.299 * dyeR + 0.587 * dyeG + 0.114 * dyeB) / 255;
+          const baseLift = dyeLum > 0.35 ? 0.74 : 0.48;
+          const lumBoost = baseLift + Math.pow(hairLum, 0.62) * 0.85;
           const targetR = Math.min(255, dyeR * lumBoost);
           const targetG = Math.min(255, dyeG * lumBoost);
           const targetB = Math.min(255, dyeB * lumBoost);
-          r = r + (targetR - r) * hw * 0.88;
-          g = g + (targetG - g) * hw * 0.88;
-          b = b + (targetB - b) * hw * 0.88;
+          r = r + (targetR - r) * hw * 0.92;
+          g = g + (targetG - g) * hw * 0.92;
+          b = b + (targetB - b) * hw * 0.92;
         }
 
         r *= expMult; g *= expMult; b *= expMult;
@@ -2302,9 +2385,24 @@
           }
         }
       } else if (st.bgMode === "blur") {
+        // Cross-iOS ultra-fast smooth bokeh blur (works 100% identically on iOS 15-18+ even without ctx.filter!)
+        const down = Math.max(4, Math.min(26, Math.round(st.bgBlurAmt * 0.85)));
+        const bw = Math.max(16, Math.round(w / down));
+        const bh = Math.max(16, Math.round(h / down));
+        const bc = document.createElement("canvas");
+        bc.width = bw; bc.height = bh;
+        const bctx = bc.getContext("2d");
+        bctx.imageSmoothingEnabled = true; bctx.imageSmoothingQuality = "high";
+        bctx.drawImage(subjectCanvas, 0, 0, bw, bh);
+        // Second soft pass for creamy DSLR bokeh
+        const bc2 = document.createElement("canvas");
+        bc2.width = Math.max(16, Math.round(bw * 0.8)); bc2.height = Math.max(16, Math.round(bh * 0.8));
+        const bctx2 = bc2.getContext("2d");
+        bctx2.imageSmoothingEnabled = true; bctx2.imageSmoothingQuality = "high";
+        bctx2.drawImage(bc, 0, 0, bc2.width, bc2.height);
         ctx.save();
-        ctx.filter = `blur(${Math.max(4, st.bgBlurAmt)}px)`;
-        ctx.drawImage(subjectCanvas, -12, -12, w + 24, h + 24);
+        ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(bc2, -8, -8, w + 16, h + 16);
         ctx.restore();
       } else if (st.bgMode === "white") {
         ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, w, h);
@@ -2732,7 +2830,7 @@
         const tglEr = document.getElementById("btnToggleEraser");
         if (tglEr) tglEr.onclick = () => { eraserMode = !eraserMode; renderPanel(); };
         const clrEr = document.getElementById("btnClearEraser");
-        if (clrEr) clrEr.onclick = () => { eraserStrokes = []; render(); showToast("Đã hoàn nguyên vùng xóa"); };
+        if (clrEr) clrEr.onclick = () => { eraserStrokes = []; pushHistory(); render(); showToast("Đã hoàn nguyên vùng xóa"); };
         const erSz = document.getElementById("eraserSizeSl");
         if (erSz) erSz.oninput = () => { state.eraserSize = Number(erSz.value); document.getElementById("eraserSizeVal").textContent = state.eraserSize; };
         panel.querySelectorAll("[data-viplight]").forEach(b => b.onclick = () => { state.vipLight = b.dataset.viplight; pushHistory(); render(); renderPanel(); });
@@ -2742,7 +2840,7 @@
           vlSl.onchange = () => pushHistory();
         }
         panel.querySelectorAll("[data-vipframe]").forEach(b => b.onclick = () => { state.vipFrame = b.dataset.vipframe; pushHistory(); render(); renderPanel(); });
-      } else if (activeTab === "curve") {
+      } else if (activeTab === "light" && lightSubMode === "curve") {
         const chMeta = [
           { id: "rgb", label: "RGB", color: "#f5f5f7" },
           { id: "r", label: "Đỏ", color: "#ff5555" },
@@ -2751,15 +2849,18 @@
         ];
         const curMeta = chMeta.find(c => c.id === activeCurveCh) || chMeta[0];
         panel.innerHTML = `
+          <div class="slider-header">
+            <div class="seg-bar">
+              <button class="seg-btn" data-lightmode="basic">Ánh sáng</button>
+              <button class="seg-btn active" data-lightmode="curve">Đường cong</button>
+            </div>
+            <button class="reset-link" id="btnResetCurve">Đặt lại</button>
+          </div>
           <div class="curve-box">
-            <canvas id="curveCanvas" width="128" height="110"></canvas>
+            <canvas id="curveCanvas" width="124" height="104"></canvas>
             <div class="curve-side">
-              <div class="slider-header">
-                <span class="slider-title">Đường cong (${curMeta.label})</span>
-                <button class="reset-link" id="btnResetCurve">Đặt lại</button>
-              </div>
               <div class="preset-cats">
-                ${chMeta.map(c => `<button class="cat-pill ${activeCurveCh === c.id ? "active" : ""}" data-ch="${c.id}" style="${activeCurveCh === c.id ? `border-color:${c.color};color:${c.color}` : ""}">${c.label}</button>`).join("")}
+                ${chMeta.map(c => `<button class="cat-pill ${activeCurveCh === c.id ? "active" : ""}" data-ch="${c.id}" style="${activeCurveCh === c.id ? `background:${c.color};color:#09090b` : ""}">${c.label}</button>`).join("")}
               </div>
               <div class="preset-cats">
                 <button class="cat-pill" id="btnCurveS">S-Curve</button>
@@ -2769,21 +2870,19 @@
             </div>
           </div>
         `;
+        panel.querySelectorAll("[data-lightmode]").forEach(b => b.onclick = () => { lightSubMode = b.dataset.lightmode; renderPanel(); });
         const cv = document.getElementById("curveCanvas");
         const cctx = cv.getContext("2d");
         const drawCurveUI = () => {
           const W = cv.width, H = cv.height;
           cctx.clearRect(0, 0, W, H);
-          // Grid
           cctx.strokeStyle = "rgba(255,255,255,0.08)"; cctx.lineWidth = 1;
           for (let i = 1; i < 4; i++) {
             cctx.beginPath(); cctx.moveTo(W*i/4, 0); cctx.lineTo(W*i/4, H); cctx.stroke();
             cctx.beginPath(); cctx.moveTo(0, H*i/4); cctx.lineTo(W, H*i/4); cctx.stroke();
           }
-          // Diagonal reference
           cctx.strokeStyle = "rgba(255,255,255,0.16)";
           cctx.beginPath(); cctx.moveTo(0, H); cctx.lineTo(W, 0); cctx.stroke();
-          // Active LUT curve
           const pts = state.curves[activeCurveCh];
           const lut = buildCurveLUT(pts);
           cctx.strokeStyle = curMeta.color; cctx.lineWidth = 2;
@@ -2793,7 +2892,6 @@
             if (i === 0) cctx.moveTo(x, y); else cctx.lineTo(x, y);
           }
           cctx.stroke();
-          // 5 Draggable control points
           const xs = [0, 64, 128, 192, 255];
           pts.forEach((py, idx) => {
             const x = (xs[idx] / 255) * W, y = H - (py / 255) * H;
@@ -2824,13 +2922,16 @@
         document.getElementById("btnCurveS").onclick = () => { state.curves[activeCurveCh] = [0, 48, 128, 208, 255]; pushHistory(); render(); renderPanel(); };
         document.getElementById("btnCurveFade").onclick = () => { state.curves[activeCurveCh] = [28, 72, 130, 194, 245]; pushHistory(); render(); renderPanel(); };
         document.getElementById("btnCurveBright").onclick = () => { state.curves[activeCurveCh] = [0, 82, 152, 212, 255]; pushHistory(); render(); renderPanel(); };
-      } else if (activeTab === "hsl") {
+      } else if (activeTab === "color" && colorSubMode === "hsl") {
         const band = HSL_BANDS.find(b => b.id === activeHslBand) || HSL_BANDS[1];
         const v = state.hsl[band.id];
         panel.innerHTML = `
           <div class="slider-header">
-            <span class="slider-title">Trộn màu HSL — <span style="color:${band.color}">${band.name}</span></span>
-            <button class="reset-link" id="btnResetHsl">Đặt lại màu này</button>
+            <div class="seg-bar">
+              <button class="seg-btn" data-colormode="basic">Cơ bản</button>
+              <button class="seg-btn active" data-colormode="hsl">Trộn HSL</button>
+            </div>
+            <button class="reset-link" id="btnResetHsl">Đặt lại ${band.name}</button>
           </div>
           <div class="hsl-dots">
             ${HSL_BANDS.map(b => {
@@ -2857,6 +2958,7 @@
             </div>
           </div>
         `;
+        panel.querySelectorAll("[data-colormode]").forEach(b => b.onclick = () => { colorSubMode = b.dataset.colormode; renderPanel(); });
         panel.querySelectorAll("[data-band]").forEach(b => b.onclick = () => { activeHslBand = b.dataset.band; renderPanel(); });
         document.getElementById("btnResetHsl").onclick = () => { state.hsl[band.id] = { h: 0, s: 0, l: 0 }; pushHistory(); render(); renderPanel(); };
         for (const [elId, valId, prop] of [["hslH","hslHVal","h"],["hslS","hslSVal","s"],["hslL","hslLVal","l"]]) {
@@ -2868,10 +2970,15 @@
         const tools = TOOL_GROUPS[activeTab];
         const cur = tools.find(t => t.key === activeTool[activeTab]) || tools[0];
         const val = state[cur.key];
+        const segHtml = activeTab === "light"
+          ? `<div class="seg-bar"><button class="seg-btn active" data-lightmode="basic">Ánh sáng</button><button class="seg-btn" data-lightmode="curve">Đường cong</button></div>`
+          : activeTab === "color"
+          ? `<div class="seg-bar"><button class="seg-btn active" data-colormode="basic">Cơ bản</button><button class="seg-btn" data-colormode="hsl">Trộn HSL</button></div>`
+          : `<span class="slider-title">${cur.label}</span>`;
         panel.innerHTML = `
           <div>
             <div class="slider-header">
-              <span class="slider-title">${cur.label}</span>
+              ${segHtml}
               <div style="display:flex;align-items:center;gap:6px;">
                 <button class="reset-link" id="btnResetTool">Đặt lại</button>
                 <span class="slider-val" id="toolVal">${val > 0 ? "+" + val : val}</span>
@@ -2889,6 +2996,8 @@
             `).join("")}
           </div>
         `;
+        panel.querySelectorAll("[data-lightmode]").forEach(b => b.onclick = () => { lightSubMode = b.dataset.lightmode; renderPanel(); });
+        panel.querySelectorAll("[data-colormode]").forEach(b => b.onclick = () => { colorSubMode = b.dataset.colormode; renderPanel(); });
         const sl = document.getElementById("toolSlider"), tv = document.getElementById("toolVal");
         sl.oninput = () => { const v = Number(sl.value); state[cur.key] = v; tv.textContent = v > 0 ? "+" + v : String(v); render(); };
         sl.onchange = () => { pushHistory(); renderPanel(); };
@@ -2961,10 +3070,10 @@
     };
 
     document.getElementById("btnUndo").onclick = () => {
-      if (historyIdx > 0) { historyIdx--; state = JSON.parse(history[historyIdx]); prepareBaseBitmap(); render(); renderPanel(); syncFaceGuideUI(); updateUndoRedo(); }
+      if (historyIdx > 0) { historyIdx--; restoreSnapshot(history[historyIdx]); prepareBaseBitmap(); render(); renderPanel(); syncFaceGuideUI(); updateUndoRedo(); }
     };
     document.getElementById("btnRedo").onclick = () => {
-      if (historyIdx < history.length - 1) { historyIdx++; state = JSON.parse(history[historyIdx]); prepareBaseBitmap(); render(); renderPanel(); syncFaceGuideUI(); updateUndoRedo(); }
+      if (historyIdx < history.length - 1) { historyIdx++; restoreSnapshot(history[historyIdx]); prepareBaseBitmap(); render(); renderPanel(); syncFaceGuideUI(); updateUndoRedo(); }
     };
     document.getElementById("btnHist").onclick = () => {
       showHistogram = !showHistogram;
@@ -3002,24 +3111,48 @@
       e.target.value = "";
     };
 
+    // Pro Export Sheet (JPEG 95% / PNG lossless + Transparent PNG auto-select + HD 2x scale)
+    const exportSheet = document.getElementById("exportSheet");
     document.getElementById("btnExport").onclick = () => {
-      const isTransparentPng = state.bgEnabled && fgMaskData && state.bgMode === "transparent";
-      let dataUrl;
-      if (isTransparentPng) {
-        const ex = document.createElement("canvas");
-        ex.width = preview.width; ex.height = preview.height;
-        renderToCanvas(ex.getContext("2d", { willReadFrequently: true }), ex.width, ex.height, true);
-        dataUrl = ex.toDataURL("image/png");
-      } else {
-        dataUrl = preview.toDataURL("image/jpeg", 0.94);
+      if (state.bgEnabled && fgMaskData && state.bgMode === "transparent") {
+        exportFmt = "png";
+        exportSheet.querySelectorAll("[data-expfmt]").forEach(b => b.classList.toggle("active", b.dataset.expfmt === "png"));
       }
-      const filename = "Phong_" + Date.now() + (isTransparentPng ? ".png" : ".jpg");
+      exportSheet.classList.add("show");
+    };
+    document.getElementById("btnExpCancel").onclick = () => exportSheet.classList.remove("show");
+    exportSheet.onclick = (e) => { if (e.target === exportSheet) exportSheet.classList.remove("show"); };
+    exportSheet.querySelectorAll("[data-expfmt]").forEach(b => b.onclick = () => {
+      exportFmt = b.dataset.expfmt;
+      exportSheet.querySelectorAll("[data-expfmt]").forEach(x => x.classList.toggle("active", x === b));
+    });
+    exportSheet.querySelectorAll("[data-expres]").forEach(b => b.onclick = () => {
+      exportScale = Number(b.dataset.expres);
+      exportSheet.querySelectorAll("[data-expres]").forEach(x => x.classList.toggle("active", x === b));
+    });
+    document.getElementById("btnExpSave").onclick = () => {
+      exportSheet.classList.remove("show");
+      const isPng = exportFmt === "png" || (state.bgEnabled && fgMaskData && state.bgMode === "transparent");
+      const baseEx = document.createElement("canvas");
+      baseEx.width = preview.width; baseEx.height = preview.height;
+      renderToCanvas(baseEx.getContext("2d", { willReadFrequently: true }), baseEx.width, baseEx.height, true);
+
+      let outCanvas = baseEx;
+      if (exportScale === 2) {
+        outCanvas = document.createElement("canvas");
+        outCanvas.width = baseEx.width * 2; outCanvas.height = baseEx.height * 2;
+        const octx = outCanvas.getContext("2d");
+        octx.imageSmoothingEnabled = true; octx.imageSmoothingQuality = "high";
+        octx.drawImage(baseEx, 0, 0, outCanvas.width, outCanvas.height);
+      }
+      const dataUrl = isPng ? outCanvas.toDataURL("image/png") : outCanvas.toDataURL("image/jpeg", 0.95);
+      const filename = "PHONG_PRO_" + Date.now() + (isPng ? ".png" : ".jpg");
       if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.phongExport) {
         window.webkit.messageHandlers.phongExport.postMessage({ filename, data: dataUrl.split(",")[1] });
         showToast("Đang mở bảng chia sẻ iPhone…");
       } else {
         const a = document.createElement("a"); a.href = dataUrl; a.download = filename; a.click();
-        showToast("Đã lưu ảnh: " + filename);
+        showToast("Đã xuất ảnh: " + filename);
       }
     };
 

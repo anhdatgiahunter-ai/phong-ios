@@ -307,6 +307,7 @@ final class LocalBundleSchemeHandler: NSObject, WKURLSchemeHandler {
         case "svg": return "image/svg+xml"
         case "otf": return "font/otf"
         case "ttf": return "font/ttf"
+        case "tflite", "task": return "application/octet-stream"
         default: return "application/octet-stream"
         }
     }
