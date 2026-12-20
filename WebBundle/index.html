@@ -382,6 +382,14 @@
     .tab-btn.active { color: var(--accent); font-weight: 600; }
     .tab-btn.active[data-tab="beauty"],
     .tab-btn.active[data-tab="makeup"] { color: var(--pink); }
+    .tab-btn.active[data-tab="vip"] { color: #ffd166; }
+    .eraser-hint {
+      position: absolute; top: 44px; left: 50%; transform: translateX(-50%);
+      background: rgba(255,92,138,0.92); color: #fff;
+      font-size: 11px; font-weight: 700; padding: 4px 11px; border-radius: 999px;
+      display: none; pointer-events: none; z-index: 9; white-space: nowrap;
+    }
+    .eraser-hint.show { display: block; }
 
     .toast {
       position: fixed; left: 50%; bottom: 205px; transform: translateX(-50%) translateY(8px);
@@ -427,6 +435,7 @@
       </div>
       <canvas id="histogram" width="128" height="54"></canvas>
       <div class="stage-badge" id="badge">Ảnh gốc</div>
+      <div class="eraser-hint" id="eraserHint">🪄 Tô trực tiếp lên vật thể cần xóa</div>
       <div class="stage-fabs">
         <div style="display:flex;gap:6px;">
           <button class="fab fab-accent" id="btnAuto">✨ Tự động</button>
@@ -455,6 +464,10 @@
       <button class="tab-btn" data-tab="cutout">
         <svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>
         <span>Tách nền</span>
+      </button>
+      <button class="tab-btn" data-tab="vip">
+        <svg viewBox="0 0 24 24"><path d="M3 18h18l-2-10-4.5 4L12 5l-2.5 7L5 8l-2 10z"/></svg>
+        <span>VIP Pro</span>
       </button>
       <button class="tab-btn" data-tab="light">
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/></svg>
@@ -659,6 +672,13 @@
       bgFeather: 18,
       bgRefine: 0,
       bgBlurAmt: 14,
+      // VIP Pro Features (Magic Eraser, HD Enhance, Light Leaks, Film Frames, Eye/Teeth Brighten)
+      hdEnhance: 0,
+      eyeTeethBright: 0,
+      vipLight: "none",
+      vipLightAmt: 70,
+      vipFrame: "none",
+      eraserSize: 24,
       // Face Anchor (normalized 0..1) + optional exact landmarks from Apple Vision / Auto-Detect
       faceX: 0.5, faceY: 0.44, faceR: 0.24,
       landmarks: null,
@@ -820,6 +840,9 @@
     let activeMakeupPart = "lipAlpha";
     let activeCurveCh = "rgb";
     let activeHslBand = "orange";
+    let activeVipSub = "hd";
+    let eraserMode = false;
+    let eraserStrokes = []; // array of { x, y, r } normalized in 0..1
     let showHistogram = false;
     let activeTool = { light: "exposure", color: "temp", effects: "clarity" };
     let comparing = false;
@@ -843,6 +866,7 @@
     const btnAutoFace = document.getElementById("btnAutoFace");
     const histCanvas = document.getElementById("histogram");
     const hctx = histCanvas.getContext("2d");
+    const eraserHint = document.getElementById("eraserHint");
 
     function showToast(msg) {
       toastEl.textContent = msg;
@@ -1005,6 +1029,12 @@
 
     canvasWrap.addEventListener("pointerdown", (e) => {
       if (e.target === faceGuide || e.target.id === "faceResize") return;
+      if (eraserMode && activeTab === "vip" && activeVipSub === "eraser") {
+        canvasWrap.setPointerCapture(e.pointerId);
+        addEraserPoint(e);
+        panStart = { erasing: true };
+        return;
+      }
       canvasWrap.setPointerCapture(e.pointerId);
       activePtrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
@@ -1030,6 +1060,10 @@
     });
 
     canvasWrap.addEventListener("pointermove", (e) => {
+      if (panStart && panStart.erasing) {
+        addEraserPoint(e);
+        return;
+      }
       if (!activePtrs.has(e.pointerId)) return;
       activePtrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (activePtrs.size === 2 && pinchStartDist > 0) {
@@ -1044,6 +1078,12 @@
     });
 
     const endPtr = (e) => {
+      if (panStart && panStart.erasing) {
+        panStart = null;
+        render();
+        showToast("🪄 Đã xóa vùng đã tô");
+        return;
+      }
       activePtrs.delete(e.pointerId);
       if (activePtrs.size < 2) pinchStartDist = 0;
       if (activePtrs.size === 0) {
@@ -1054,12 +1094,284 @@
     canvasWrap.addEventListener("pointerup", endPtr);
     canvasWrap.addEventListener("pointercancel", endPtr);
 
+    function addEraserPoint(e) {
+      const rect = preview.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const nx = (e.clientX - rect.left) / rect.width;
+      const ny = (e.clientY - rect.top) / rect.height;
+      if (nx < 0 || nx > 1 || ny < 0 || ny > 1) return;
+      eraserStrokes.push({ x: nx, y: ny, r: (state.eraserSize / 600) });
+      // Live pink stroke preview
+      pctx.save();
+      pctx.fillStyle = "rgba(255, 92, 138, 0.55)";
+      pctx.beginPath();
+      pctx.arc(nx * preview.width, ny * preview.height, (state.eraserSize / 600) * Math.min(preview.width, preview.height), 0, Math.PI * 2);
+      pctx.fill();
+      pctx.restore();
+    }
+
+    // VIP 1: Magic Eraser Multi-pass Boundary Diffusion Inpainting
+    function applyMagicEraser(srcData, w, h) {
+      if (!eraserStrokes.length) return srcData;
+      const out = new ImageData(new Uint8ClampedArray(srcData.data), w, h);
+      const d = out.data;
+      const mask = new Uint8Array(w * h);
+      const minDim = Math.min(w, h);
+      let minX = w, maxX = 0, minY = h, maxY = 0;
+      for (const s of eraserStrokes) {
+        const cx = Math.round(s.x * w), cy = Math.round(s.y * h);
+        const rad = Math.max(4, Math.round(s.r * minDim));
+        const r2 = rad * rad;
+        const x0 = Math.max(2, cx - rad), x1 = Math.min(w - 3, cx + rad);
+        const y0 = Math.max(2, cy - rad), y1 = Math.min(h - 3, cy + rad);
+        if (x0 < minX) minX = x0; if (x1 > maxX) maxX = x1;
+        if (y0 < minY) minY = y0; if (y1 > maxY) maxY = y1;
+        for (let y = y0; y <= y1; y++) {
+          const dy = y - cy;
+          for (let x = x0; x <= x1; x++) {
+            const dx = x - cx;
+            if (dx * dx + dy * dy <= r2) mask[y * w + x] = 1;
+          }
+        }
+      }
+      if (minX > maxX) return out;
+      // Iterative inward-peeling boundary diffusion (fast & seamless!)
+      const active = new Uint8Array(mask);
+      for (let pass = 0; pass < 42; pass++) {
+        let remaining = 0;
+        const nextClear = [];
+        for (let y = minY; y <= maxY; y++) {
+          for (let x = minX; x <= maxX; x++) {
+            const idx = y * w + x;
+            if (!active[idx]) continue;
+            let sr = 0, sg = 0, sb = 0, cnt = 0;
+            const nbs = [idx - 1, idx + 1, idx - w, idx + w, idx - w - 1, idx - w + 1, idx + w - 1, idx + w + 1];
+            for (const nb of nbs) {
+              if (!active[nb]) {
+                const p = nb * 4;
+                sr += d[p]; sg += d[p + 1]; sb += d[p + 2]; cnt++;
+              }
+            }
+            if (cnt > 0) {
+              const p = idx * 4;
+              d[p] = sr / cnt; d[p + 1] = sg / cnt; d[p + 2] = sb / cnt;
+              nextClear.push(idx);
+            } else {
+              remaining++;
+            }
+          }
+        }
+        for (const idx of nextClear) active[idx] = 0;
+        if (remaining === 0 && nextClear.length === 0) break;
+      }
+      // 2 smooth relaxation passes inside erased mask so transitions are invisible
+      for (let s = 0; s < 3; s++) {
+        for (let y = minY; y <= maxY; y++) {
+          for (let x = minX; x <= maxX; x++) {
+            const idx = y * w + x;
+            if (!mask[idx]) continue;
+            const p = idx * 4, pL = p - 4, pR = p + 4, pU = p - w * 4, pD = p + w * 4;
+            d[p]   = (d[pL] + d[pR] + d[pU] + d[pD]) * 0.25;
+            d[p+1] = (d[pL+1] + d[pR+1] + d[pU+1] + d[pD+1]) * 0.25;
+            d[p+2] = (d[pL+2] + d[pR+2] + d[pU+2] + d[pD+2]) * 0.25;
+          }
+        }
+      }
+      return out;
+    }
+
+    // VIP 2: HD Enhance / Remini-style Unsharp Mask + Micro-Contrast
+    function applyHDEnhance(imgData, w, h, amt) {
+      if (amt <= 0) return;
+      const d = imgData.data;
+      const copy = new Uint8ClampedArray(d);
+      const strength = (amt / 100) * 1.45;
+      const stride = w * 4;
+      for (let y = 1; y < h - 1; y++) {
+        for (let x = 1; x < w - 1; x++) {
+          const i = y * stride + x * 4;
+          for (let c = 0; c < 3; c++) {
+            const center = copy[i + c];
+            const blur = (copy[i - 4 + c] + copy[i + 4 + c] + copy[i - stride + c] + copy[i + stride + c] + center * 2) / 6;
+            const detail = center - blur;
+            // Threshold suppresses flat-area noise while crisping real edges/eyes/hair
+            if (Math.abs(detail) > 2.5) {
+              const v = center + detail * strength;
+              d[i + c] = v < 0 ? 0 : v > 255 ? 255 : v;
+            }
+          }
+        }
+      }
+    }
+
+    // VIP 3: Eye & Teeth Brightener (FaceTune VIP — guided by AI 478 landmarks!)
+    function applyEyeTeethBright(ctx, w, h, st) {
+      if (!st.eyeTeethBright || st.eyeTeethBright <= 0) return;
+      const fx = st.faceX * w, fy = st.faceY * h, fr = st.faceR * Math.min(w, h);
+      const lm = st.landmarks;
+      const alpha = (st.eyeTeethBright / 100) * 0.52;
+      ctx.save();
+      // Brighten & add catchlight sparkle to both eyes
+      const eyes = (lm && lm.leftEyeCenter && lm.rightEyeCenter)
+        ? [[lm.leftEyeCenter[0]*w, lm.leftEyeCenter[1]*h], [lm.rightEyeCenter[0]*w, lm.rightEyeCenter[1]*h]]
+        : [[fx - fr * 0.36, fy - fr * 0.08], [fx + fr * 0.36, fy - fr * 0.08]];
+      ctx.globalCompositeOperation = "screen";
+      for (const [ex, ey] of eyes) {
+        const er = fr * 0.11;
+        const g = ctx.createRadialGradient(ex, ey, 1, ex, ey, er);
+        g.addColorStop(0, `rgba(255,255,255,${alpha * 0.65})`);
+        g.addColorStop(1, "rgba(255,255,255,0)");
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.ellipse(ex, ey, er * 1.25, er * 0.72, 0, 0, Math.PI * 2); ctx.fill();
+        // Catchlight glint
+        ctx.fillStyle = `rgba(255,255,255,${alpha * 1.1})`;
+        ctx.beginPath(); ctx.arc(ex - er * 0.25, ey - er * 0.18, Math.max(1.5, fr * 0.014), 0, Math.PI * 2); ctx.fill();
+      }
+      // Subtle teeth whitening inside inner mouth
+      if (lm && lm.innerLips && lm.innerLips.length >= 4) {
+        ctx.globalAlpha = alpha * 0.48;
+        ctx.fillStyle = "#f8fbff";
+        ctx.beginPath();
+        lm.innerLips.forEach(([px, py], i) => i === 0 ? ctx.moveTo(px * w, py * h) : ctx.lineTo(px * w, py * h));
+        ctx.closePath(); ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // VIP 4: Light Leaks, Sunbeam, Rainbow Prism, Kirakira Sparkles & Snow (Dazz Cam / Xingtu VIP!)
+    function applyVipLightOverlay(ctx, w, h, st) {
+      if (!st.vipLight || st.vipLight === "none") return;
+      const a = (st.vipLightAmt ?? 70) / 100;
+      ctx.save();
+      ctx.globalCompositeOperation = "screen";
+      if (st.vipLight === "sunbeam") {
+        const g = ctx.createRadialGradient(w * 0.88, h * 0.08, 10, w * 0.78, h * 0.18, Math.max(w, h) * 0.9);
+        g.addColorStop(0, `rgba(255,244,200,${0.85 * a})`);
+        g.addColorStop(0.28, `rgba(255,180,95,${0.48 * a})`);
+        g.addColorStop(0.65, `rgba(255,130,60,${0.14 * a})`);
+        g.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+      } else if (st.vipLight === "leak") {
+        const g1 = ctx.createLinearGradient(0, 0, w * 0.42, h * 0.35);
+        g1.addColorStop(0, `rgba(255,68,28,${0.82 * a})`);
+        g1.addColorStop(0.45, `rgba(255,165,45,${0.42 * a})`);
+        g1.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = g1; ctx.fillRect(0, 0, w, h);
+        const g2 = ctx.createRadialGradient(w * 0.95, h * 0.85, 5, w * 0.9, h * 0.8, w * 0.45);
+        g2.addColorStop(0, `rgba(255,90,120,${0.55 * a})`); g2.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = g2; ctx.fillRect(0, 0, w, h);
+      } else if (st.vipLight === "rainbow") {
+        const g = ctx.createLinearGradient(w * 0.1, 0, w * 0.95, h * 0.85);
+        g.addColorStop(0.15, "rgba(0,0,0,0)");
+        g.addColorStop(0.32, `rgba(255,80,120,${0.32 * a})`);
+        g.addColorStop(0.44, `rgba(255,210,70,${0.34 * a})`);
+        g.addColorStop(0.56, `rgba(80,235,170,${0.30 * a})`);
+        g.addColorStop(0.68, `rgba(80,160,255,${0.32 * a})`);
+        g.addColorStop(0.82, "rgba(0,0,0,0)");
+        ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+      } else if (st.vipLight === "sparkle") {
+        const stars = [[0.18,0.22,16],[0.76,0.18,22],[0.84,0.44,14],[0.24,0.68,18],[0.68,0.74,15],[0.48,0.14,12],[0.36,0.34,11],[0.62,0.48,13]];
+        for (const [sx, sy, sz] of stars) {
+          const x = sx * w, y = sy * h, r = sz * (0.6 + a * 0.6);
+          const rg = ctx.createRadialGradient(x, y, 0, x, y, r * 0.9);
+          rg.addColorStop(0, `rgba(255,255,255,${0.95 * a})`);
+          rg.addColorStop(0.4, `rgba(255,235,180,${0.38 * a})`);
+          rg.addColorStop(1, "rgba(0,0,0,0)");
+          ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = `rgba(255,255,255,${0.85 * a})`; ctx.lineWidth = 1.4;
+          ctx.beginPath(); ctx.moveTo(x - r, y); ctx.lineTo(x + r, y); ctx.moveTo(x, y - r); ctx.lineTo(x, y + r); ctx.stroke();
+        }
+      } else if (st.vipLight === "snow") {
+        let sd = 4242;
+        for (let i = 0; i < 42; i++) {
+          sd = (sd * 1664525 + 1013904223) | 0;
+          const x = ((sd >>> 16) % 1000) / 1000 * w;
+          sd = (sd * 1664525 + 1013904223) | 0;
+          const y = ((sd >>> 16) % 1000) / 1000 * h;
+          const r = 2 + (i % 6) * 1.4;
+          const rg = ctx.createRadialGradient(x, y, 0, x, y, r * 2.2);
+          rg.addColorStop(0, `rgba(255,255,255,${0.75 * a})`);
+          rg.addColorStop(1, "rgba(255,255,255,0)");
+          ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(x, y, r * 2.2, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+
+    // VIP 5: Film Date Stamp, Polaroid, Leica EXIF & 35mm Film Strip Frames
+    function applyVipFrame(ctx, w, h, st) {
+      if (!st.vipFrame || st.vipFrame === "none") return;
+      ctx.save();
+      const now = new Date();
+      const yy = String(now.getFullYear()).slice(-2);
+      const mm = String(now.getMonth() + 1).padStart(2, "0");
+      const dd = String(now.getDate()).padStart(2, "0");
+      const stamp = `'${yy} ${mm} ${dd}`;
+
+      if (st.vipFrame === "date") {
+        ctx.font = `700 ${Math.max(18, Math.round(w * 0.042))}px "Courier New", monospace`;
+        ctx.textAlign = "right";
+        ctx.shadowColor = "rgba(255,95,20,0.95)";
+        ctx.shadowBlur = 10;
+        ctx.fillStyle = "#ff8a2b";
+        ctx.fillText(stamp, w - w * 0.055, h - h * 0.045);
+      } else if (st.vipFrame === "polaroid" || st.vipFrame === "leica") {
+        const pad = Math.round(w * 0.05);
+        const bot = Math.round(h * (st.vipFrame === "polaroid" ? 0.14 : 0.11));
+        const inner = document.createElement("canvas");
+        inner.width = w; inner.height = h;
+        inner.getContext("2d").drawImage(ctx.canvas, 0, 0);
+        ctx.fillStyle = "#f7f6f2";
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(inner, pad, pad, w - pad * 2, h - pad - bot);
+        if (st.vipFrame === "polaroid") {
+          ctx.fillStyle = "#444";
+          ctx.font = `600 ${Math.max(15, Math.round(w * 0.032))}px -apple-system, sans-serif`;
+          ctx.textAlign = "center";
+          ctx.fillText("PHONG  ·  " + stamp, w * 0.5, h - bot * 0.42);
+        } else {
+          // Leica-style clean white studio border with red dot & EXIF
+          ctx.fillStyle = "#e11d48";
+          ctx.beginPath(); ctx.arc(pad + 10, h - bot * 0.5, 7, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = "#18181b";
+          ctx.font = `700 ${Math.max(13, Math.round(w * 0.028))}px -apple-system, sans-serif`;
+          ctx.textAlign = "left";
+          ctx.fillText("PHONG PRO", pad + 24, h - bot * 0.5 + 5);
+          ctx.fillStyle = "#71717a";
+          ctx.font = `500 ${Math.max(11, Math.round(w * 0.022))}px "Courier New", monospace`;
+          ctx.textAlign = "right";
+          ctx.fillText("35mm  f/1.4  1/250s  ISO 100", w - pad, h - bot * 0.5 + 4);
+        }
+      } else if (st.vipFrame === "film35") {
+        const side = Math.round(w * 0.07);
+        const inner = document.createElement("canvas");
+        inner.width = w; inner.height = h;
+        inner.getContext("2d").drawImage(ctx.canvas, 0, 0);
+        ctx.fillStyle = "#0a0a0c";
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(inner, side, 0, w - side * 2, h);
+        // Sprocket holes on left & right
+        ctx.fillStyle = "#24242b";
+        const holeW = Math.round(side * 0.48), holeH = Math.round(h * 0.042);
+        for (let y = 18; y < h - holeH; y += holeH + 22) {
+          ctx.fillRect(Math.round(side * 0.26), y, holeW, holeH);
+          ctx.fillRect(w - side + Math.round(side * 0.26), y, holeW, holeH);
+        }
+        ctx.fillStyle = "#f5a623";
+        ctx.font = `700 ${Math.max(11, Math.round(w * 0.02))}px monospace`;
+        ctx.textAlign = "right";
+        ctx.fillText("KODAK 400 · " + stamp, w - side - 10, h - 14);
+      }
+      ctx.restore();
+    }
+
     function loadImageURL(url) {
       const img = new Image();
       img.onload = () => {
         sourceImg = img;
         state.landmarks = null;
         fgMaskData = null;
+        eraserStrokes = [];
         state.bgEnabled = false;
         setZoom(1, true);
         prepareBaseBitmap();
@@ -1856,15 +2168,18 @@
     }
 
     function renderToCanvas(targetCtx, w, h, forExport = false) {
-      const warped = applyLiquifyWarp(baseImageData, w, h, state);
+      const erased = applyMagicEraser(baseImageData, w, h);
+      const warped = applyLiquifyWarp(erased, w, h, state);
       const out = targetCtx.createImageData(w, h);
       applyAdjustments(warped, out, getEffectiveParams(state), w, h, state);
+      if (state.hdEnhance > 0) applyHDEnhance(out, w, h, state.hdEnhance);
 
       const subjCanvas = document.createElement("canvas");
       subjCanvas.width = w; subjCanvas.height = h;
       const sctx = subjCanvas.getContext("2d");
       sctx.putImageData(out, 0, 0);
       applyMakeupOverlay(sctx, w, h, state);
+      applyEyeTeethBright(sctx, w, h, state);
 
       targetCtx.clearRect(0, 0, w, h);
       if (state.bgEnabled && fgMaskData) {
@@ -1874,6 +2189,8 @@
       } else {
         targetCtx.drawImage(subjCanvas, 0, 0);
       }
+      applyVipLightOverlay(targetCtx, w, h, state);
+      applyVipFrame(targetCtx, w, h, state);
       if (showHistogram && !forExport) drawHistogram(out);
     }
 
@@ -1953,6 +2270,8 @@
       btnFaceGuide.style.display = isFaceTab ? "inline-flex" : "none";
       btnAutoFace.style.display = isFaceTab ? "inline-flex" : "none";
       if (!isFaceTab && showFaceGuide) { showFaceGuide = false; syncFaceGuideUI(); }
+      const isErasing = activeTab === "vip" && activeVipSub === "eraser" && eraserMode;
+      eraserHint.classList.toggle("show", isErasing);
 
       if (activeTab === "presets") {
         const curPreset = PRESETS.find(p => p.id === state.preset) || PRESETS[0];
@@ -2139,6 +2458,109 @@
           bb.oninput = () => { state.bgBlurAmt = Number(bb.value); document.getElementById("bgBlurVal").textContent = state.bgBlurAmt; render(); };
           bb.onchange = () => pushHistory();
         }
+      } else if (activeTab === "vip") {
+        const vipSubs = [
+          { id: "hd", icon: "⚡", label: "Nét HD" },
+          { id: "eraser", icon: "🪄", label: "Xóa vật thể" },
+          { id: "light", icon: "🌤", label: "Ánh sáng" },
+          { id: "frame", icon: "📷", label: "Khung phim" },
+          { id: "eyeteeth", icon: "🦷", label: "Mắt & Răng" }
+        ];
+        let bodyHtml = "";
+        if (activeVipSub === "hd") {
+          bodyHtml = `
+            <div>
+              <div class="slider-header">
+                <span class="slider-title">⚡ Làm nét HD (Remini Pro)</span>
+                <span class="slider-val" id="vipHdVal">${state.hdEnhance}%</span>
+              </div>
+              <input type="range" class="ios-slider" id="vipHdSlider" min="0" max="100" value="${state.hdEnhance}">
+            </div>`;
+        } else if (activeVipSub === "eraser") {
+          bodyHtml = `
+            <div class="slider-header">
+              <span class="slider-title">🪄 Xóa vật thể thừa (Magic Eraser)</span>
+              <div style="display:flex;gap:6px;">
+                <button class="pill-btn ${eraserMode ? "pill-export" : "pill-import"}" id="btnToggleEraser" style="height:26px;padding:0 10px;font-size:11.5px;">${eraserMode ? "✓ Đang tô xóa" : "Bật cọ xóa"}</button>
+                <button class="reset-link" id="btnClearEraser">Hoàn nguyên</button>
+              </div>
+            </div>
+            <div class="mini-row">
+              <span class="mini-lbl">Cỡ cọ</span>
+              <input type="range" class="ios-slider" id="eraserSizeSl" min="10" max="60" value="${state.eraserSize}">
+              <span class="mini-val" id="eraserSizeVal">${state.eraserSize}</span>
+            </div>`;
+        } else if (activeVipSub === "light") {
+          const lights = [
+            { id: "none", label: "Tắt" }, { id: "sunbeam", label: "Nắng vàng" },
+            { id: "leak", label: "Rò sáng phim" }, { id: "rainbow", label: "Cầu vồng" },
+            { id: "sparkle", label: "Lấp lánh" }, { id: "snow", label: "Tuyết rơi" }
+          ];
+          bodyHtml = `
+            <div class="preset-cats">
+              ${lights.map(l => `<button class="cat-pill ${state.vipLight === l.id ? "active" : ""}" data-viplight="${l.id}">${l.label}</button>`).join("")}
+            </div>
+            ${state.vipLight !== "none" ? `
+            <div class="mini-row">
+              <span class="mini-lbl">Cường độ</span>
+              <input type="range" class="ios-slider" id="vipLightSl" min="10" max="100" value="${state.vipLightAmt}">
+              <span class="mini-val" id="vipLightVal">${state.vipLightAmt}%</span>
+            </div>` : ""}`;
+        } else if (activeVipSub === "frame") {
+          const frames = [
+            { id: "none", label: "Không khung" }, { id: "date", label: "Ngày phim '26" },
+            { id: "leica", label: "Khung Leica" }, { id: "polaroid", label: "Polaroid" },
+            { id: "film35", label: "Cuộn phim 35mm" }
+          ];
+          bodyHtml = `
+            <div class="slider-header"><span class="slider-title">📷 Khung máy phim & Dấu ngày</span></div>
+            <div class="preset-cats">
+              ${frames.map(f => `<button class="cat-pill ${state.vipFrame === f.id ? "active" : ""}" data-vipframe="${f.id}">${f.label}</button>`).join("")}
+            </div>`;
+        } else if (activeVipSub === "eyeteeth") {
+          bodyHtml = `
+            <div>
+              <div class="slider-header">
+                <span class="slider-title">🦷 Sáng mắt & Trắng răng (AI 478 điểm)</span>
+                <span class="slider-val" id="vipEtVal">${state.eyeTeethBright}%</span>
+              </div>
+              <input type="range" class="ios-slider" id="vipEtSlider" min="0" max="100" value="${state.eyeTeethBright}">
+            </div>`;
+        }
+        panel.innerHTML = `
+          ${bodyHtml}
+          <div class="subtools">
+            ${vipSubs.map(s => `<button class="subchip ${activeVipSub === s.id ? "active" : ""}" data-vipsub="${s.id}"><span class="subchip-icon">${s.icon}</span><span>${s.label}</span></button>`).join("")}
+          </div>
+        `;
+        panel.querySelectorAll("[data-vipsub]").forEach(b => b.onclick = () => {
+          activeVipSub = b.dataset.vipsub;
+          if (activeVipSub === "eraser") eraserMode = true; else eraserMode = false;
+          renderPanel();
+        });
+        const hdSl = document.getElementById("vipHdSlider");
+        if (hdSl) {
+          hdSl.oninput = () => { state.hdEnhance = Number(hdSl.value); document.getElementById("vipHdVal").textContent = state.hdEnhance + "%"; render(); };
+          hdSl.onchange = () => pushHistory();
+        }
+        const etSl = document.getElementById("vipEtSlider");
+        if (etSl) {
+          etSl.oninput = () => { state.eyeTeethBright = Number(etSl.value); document.getElementById("vipEtVal").textContent = state.eyeTeethBright + "%"; render(); };
+          etSl.onchange = () => pushHistory();
+        }
+        const tglEr = document.getElementById("btnToggleEraser");
+        if (tglEr) tglEr.onclick = () => { eraserMode = !eraserMode; renderPanel(); };
+        const clrEr = document.getElementById("btnClearEraser");
+        if (clrEr) clrEr.onclick = () => { eraserStrokes = []; render(); showToast("Đã hoàn nguyên vùng xóa"); };
+        const erSz = document.getElementById("eraserSizeSl");
+        if (erSz) erSz.oninput = () => { state.eraserSize = Number(erSz.value); document.getElementById("eraserSizeVal").textContent = state.eraserSize; };
+        panel.querySelectorAll("[data-viplight]").forEach(b => b.onclick = () => { state.vipLight = b.dataset.viplight; pushHistory(); render(); renderPanel(); });
+        const vlSl = document.getElementById("vipLightSl");
+        if (vlSl) {
+          vlSl.oninput = () => { state.vipLightAmt = Number(vlSl.value); document.getElementById("vipLightVal").textContent = state.vipLightAmt + "%"; render(); };
+          vlSl.onchange = () => pushHistory();
+        }
+        panel.querySelectorAll("[data-vipframe]").forEach(b => b.onclick = () => { state.vipFrame = b.dataset.vipframe; pushHistory(); render(); renderPanel(); });
       } else if (activeTab === "curve") {
         const chMeta = [
           { id: "rgb", label: "RGB", color: "#f5f5f7" },
@@ -2369,6 +2791,7 @@
       if (showHistogram) { render(); showToast("📊 Đã bật biểu đồ màu RGB"); }
     };
     document.getElementById("btnResetAll").onclick = () => {
+      eraserStrokes = []; eraserMode = false;
       state = { ...DEFAULT_STATE, curves: makeDefaultCurves(), hsl: makeDefaultHSL() }; prepareBaseBitmap(); pushHistory(); render(); renderPanel(); syncFaceGuideUI(); showToast("Đã đặt lại ảnh gốc");
     };
     document.getElementById("btnAuto").onclick = () => {
