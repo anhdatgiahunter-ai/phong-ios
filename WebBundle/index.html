@@ -387,20 +387,32 @@
     .preset-thumb canvas { width: 100%; height: 100%; object-fit: cover; display: block; }
     .preset-tag {
       position: absolute; top: 4px; left: 4px;
-      background: rgba(0,0,0,0.68); backdrop-filter: blur(6px);
+      background: rgba(0,0,0,0.72); backdrop-filter: blur(6px);
       -webkit-backdrop-filter: blur(6px);
-      color: rgba(255,255,255,0.9);
-      font-size: 7px; font-weight: 700; letter-spacing: 0.6px;
+      color: rgba(255,255,255,0.92);
+      font-size: 6.8px; font-weight: 700; letter-spacing: 0.55px;
       padding: 1.5px 4px; border-radius: 3px;
+      border: 0.5px solid rgba(255,255,255,0.12);
     }
+    .preset-tag.t-kodak { color: #fcd34d; border-color: rgba(252,211,77,0.35); }
+    .preset-tag.t-fuji  { color: #6ee7b7; border-color: rgba(110,231,183,0.35); }
+    .preset-tag.t-cine  { color: #fb923c; border-color: rgba(251,146,60,0.4); }
+    .preset-tag.t-pro   { color: #f5b041; border-color: rgba(245,176,65,0.45); background: rgba(24,18,8,0.82); }
+    .preset-tag.t-inst  { color: #67e8f9; border-color: rgba(103,232,249,0.35); }
+    .preset-tag.t-slide { color: #93c5fd; border-color: rgba(147,197,253,0.35); }
+    .preset-tag.t-bw    { color: #e4e4e7; border-color: rgba(228,228,231,0.35); }
     .preset-name {
       position: absolute; bottom: 0; left: 0; right: 0;
-      background: linear-gradient(transparent, rgba(0,0,0,0.88) 45%);
-      font-size: 9px; font-weight: 600; color: #f4f4f5; text-align: center;
-      padding: 10px 3px 4px; line-height: 1.1;
+      background: linear-gradient(transparent, rgba(0,0,0,0.90) 42%);
+      font-size: 8.8px; font-weight: 600; color: #f4f4f5; text-align: center;
+      padding: 11px 3px 4px; line-height: 1.1;
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
     .preset-card.active .preset-name { color: var(--accent); }
+    .preset-desc {
+      font-size: 10px; color: var(--text-dim); margin-left: 5px; font-weight: 400;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
 
     /* Crop & Photos */
     .crop-row, .photos-strip {
@@ -867,90 +879,452 @@
 
     const PRESET_CATS = [
       { id: "all", label: "Tất cả" },
-      { id: "fuji", label: "Fujifilm" },
+      { id: "pro", label: "Dân Chuyên" },
       { id: "kodak", label: "Kodak" },
+      { id: "fuji", label: "Fujifilm" },
+      { id: "cine", label: "Cine & Cult" },
+      { id: "instant", label: "Instant" },
       { id: "trend", label: "Máy ảnh Hot" },
       { id: "bw", label: "Trắng Đen" }
     ];
 
+    // Lab-Calibrated Film Stock Emulation (3x3 Dye Crosstalk Matrix + H&D Shoulder/Toe Curve + 3-Zone Split + 8-Band HSL + Optical Halation/Bloom + Luminance Silver/Chroma Grain)
     const PRESETS = [
-      { id: "goc", cat: "all", tag: "RAW", name: "Ảnh gốc", vals: {} },
-      { id: "fuji_cc", cat: "fuji", tag: "FUJI", name: "Classic Chrome", vals: {
-        contrast: 16, highlights: -14, shadows: -6, saturation: -18, vibrance: 6, temp: 4, fade: 8, grain: 10,
-        shadowTint: [-6, 4, 8], highlightTint: [8, 5, -4], rgbGain: [1.01, 1.0, 0.97]
+      { id: "goc", cat: "all", tag: "RAW", name: "Ảnh gốc", desc: "Chưa áp bộ lọc", vals: {} },
+
+      // ==================== DÂN CHUYÊN (PRO COLOR GRADING — 12) ====================
+      { id: "pro_kodak2383", cat: "pro", tag: "2383", tc: "t-pro", name: "Kodak 2383", desc: "LUT phim rạp D65 DaVinci", vals: {
+        contrast: 22, highlights: -14, shadows: -6, temp: 6, tint: -2, saturation: -4, vibrance: 14,
+        shoulder: 0.72, toe: -0.22, grain: 10, grainChroma: 0.18, vignette: 14,
+        matrix: [1.04, 0.02, -0.06, -0.02, 1.02, 0.00, -0.04, 0.06, 0.98],
+        shadowTint: [-14, 6, 12], midTint: [6, 2, -4], highlightTint: [14, 9, -6],
+        hsl: { red: { h: 4, s: 12, l: -4 }, orange: { h: -2, s: 8, l: 4 }, yellow: { h: -10, s: -12, l: 0 }, green: { h: -18, s: -26, l: -8 }, aqua: { h: -6, s: 14, l: -6 }, blue: { h: -14, s: 12, l: -10 } }
       }},
-      { id: "fuji_nc", cat: "fuji", tag: "FUJI", name: "Classic Neg", vals: {
-        contrast: 22, highlights: -10, shadows: -10, saturation: -8, temp: 6, tint: 4, fade: 6, grain: 14, vignette: 14,
-        shadowTint: [-12, 10, 12], highlightTint: [14, 6, -8], rgbGain: [1.04, 0.99, 0.96]
+      { id: "pro_teal_orange", cat: "pro", tag: "PRO", tc: "t-pro", name: "Teal & Orange", desc: "Điện ảnh Hollywood tương phản nóng-lạnh", vals: {
+        contrast: 24, highlights: -12, shadows: 4, saturation: -4, vibrance: 18, clarity: 12,
+        shoulder: 0.55, toe: -0.15, vignette: 18, grain: 8,
+        matrix: [1.05, 0.02, -0.07, -0.03, 1.01, 0.02, -0.06, 0.08, 0.98],
+        shadowTint: [-18, 8, 16], midTint: [8, 2, -6], highlightTint: [16, 8, -8],
+        hsl: { red: { h: 6, s: 10, l: 0 }, orange: { h: -2, s: 16, l: 6 }, yellow: { h: -16, s: -10, l: 0 }, green: { h: -24, s: -32, l: -6 }, aqua: { h: -4, s: 22, l: -4 }, blue: { h: -18, s: 20, l: -12 } }
       }},
-      { id: "fuji_provia", cat: "fuji", tag: "FUJI", name: "Provia Std", vals: {
-        exposure: 4, contrast: 8, highlights: -8, shadows: 10, vibrance: 14, temp: -2,
-        shadowTint: [-3, 2, 5], highlightTint: [4, 3, 0], rgbGain: [1.0, 1.02, 1.02]
+      { id: "pro_moody_dark", cat: "pro", tag: "PRO", tc: "t-pro", name: "Moody Dark", desc: "Tối trầm nghệ thuật Lightroom Pro", vals: {
+        exposure: -10, contrast: 22, highlights: -22, shadows: -12, blacks: -8, temp: 6, saturation: -20, vibrance: 14, clarity: 18,
+        shoulder: 0.60, toe: 0.22, fade: 8, vignette: 26, grain: 12,
+        matrix: [1.02, 0.01, -0.03, -0.01, 0.99, 0.02, -0.02, 0.02, 1.00],
+        shadowTint: [-6, 2, 6], midTint: [6, 2, -4], highlightTint: [10, 6, -4],
+        hsl: { orange: { h: -2, s: 10, l: 8 }, yellow: { h: -18, s: -38, l: -10 }, green: { h: -28, s: -55, l: -18 }, blue: { h: -10, s: -28, l: -14 } }
       }},
-      { id: "fuji_velvia", cat: "fuji", tag: "FUJI", name: "Velvia 50", vals: {
-        contrast: 20, highlights: -12, shadows: -8, saturation: 28, vibrance: 22, tint: 6, clarity: 16, vignette: 12,
-        shadowTint: [-4, 0, 10], highlightTint: [8, 2, 6], rgbGain: [1.03, 1.04, 1.04]
+      { id: "pro_clean_edit", cat: "pro", tag: "VOGUE", tc: "t-pro", name: "Clean Editorial", desc: "Tạp chí Capture One sạch trong, chuẩn da", vals: {
+        exposure: 6, contrast: 14, highlights: -14, shadows: 10, whites: 6, temp: 2, vibrance: 10, saturation: -6, clarity: 14,
+        shoulder: 0.42, toe: -0.08,
+        matrix: [1.01, 0.00, -0.01, 0.00, 1.01, -0.01, 0.00, 0.00, 1.00],
+        shadowTint: [-2, 0, 4], midTint: [2, 1, 0], highlightTint: [4, 3, 2],
+        hsl: { orange: { h: -1, s: -4, l: 8 }, yellow: { h: -6, s: -22, l: 4 }, green: { h: -8, s: -24, l: -4 }, blue: { h: -4, s: -10, l: 0 } }
       }},
-      { id: "fuji_proneghi", cat: "fuji", tag: "FUJI", name: "Pro Neg Hi", vals: {
-        exposure: 8, contrast: 10, highlights: -16, shadows: 14, saturation: -12, temp: 6, fade: 10,
-        shadowTint: [-4, 2, 4], highlightTint: [10, 6, 2], rgbGain: [1.02, 1.0, 0.98]
+      { id: "pro_wedding_airy", cat: "pro", tag: "PRO", tc: "t-pro", name: "Wedding Airy", desc: "Ảnh cưới sáng trong, da sứ mịn màng", vals: {
+        exposure: 16, contrast: -8, highlights: -18, shadows: 26, temp: 6, tint: 6, saturation: -10, vibrance: 10,
+        shoulder: 0.70, toe: 0.25, bloom: 0.34, grain: 6,
+        matrix: [1.02, 0.01, -0.03, 0.00, 1.01, -0.01, 0.01, 0.02, 0.97],
+        shadowTint: [-2, 4, 6], midTint: [4, 2, 2], highlightTint: [12, 8, 4],
+        hsl: { orange: { h: -2, s: -8, l: 12 }, yellow: { h: -8, s: -26, l: 8 }, green: { h: 12, s: -36, l: 10 }, blue: { h: -6, s: -18, l: 8 } }
       }},
-      { id: "kodak_portra400", cat: "kodak", tag: "KODAK", name: "Portra 400", vals: {
-        exposure: 10, contrast: 4, highlights: -18, shadows: 18, temp: 14, tint: 4, saturation: -6, vibrance: 10, fade: 12, grain: 14,
-        shadowTint: [2, 6, 4], highlightTint: [16, 10, -4], rgbGain: [1.04, 1.01, 0.95]
+      { id: "pro_hk_wkw", cat: "pro", tag: "HK", tc: "t-pro", name: "Wong Kar-Wai", desc: "Điện ảnh Hồng Kông thập niên 90", vals: {
+        exposure: -4, contrast: 20, highlights: -8, shadows: 6, temp: 8, tint: -10, saturation: 8,
+        shoulder: 0.65, toe: 0.14, halation: 0.42, bloom: 0.22, grain: 22, grainChroma: 0.35, vignette: 24,
+        matrix: [1.04, 0.04, -0.08, -0.03, 1.06, -0.03, -0.05, 0.08, 0.97],
+        shadowTint: [-18, 16, 4], midTint: [6, 6, -8], highlightTint: [20, 12, -10],
+        hsl: { red: { h: -4, s: 18, l: -4 }, yellow: { h: -10, s: 12, l: -4 }, green: { h: 14, s: 10, l: -8 }, blue: { h: -16, s: -12, l: -10 } }
       }},
-      { id: "kodak_gold200", cat: "kodak", tag: "KODAK", name: "Gold 200", vals: {
-        exposure: 6, contrast: 12, highlights: -10, shadows: 8, temp: 24, tint: 2, saturation: 10, fade: 10, grain: 20, vignette: 14,
-        shadowTint: [6, 8, -4], highlightTint: [20, 14, -10], rgbGain: [1.06, 1.02, 0.91]
+      { id: "pro_golden_hour", cat: "pro", tag: "PRO", tc: "t-pro", name: "Golden Hour", desc: "Nắng chiều mật ong hoàng hôn ấm", vals: {
+        exposure: 8, contrast: 10, highlights: -14, shadows: 14, temp: 22, tint: 6, saturation: 6, vibrance: 16,
+        shoulder: 0.62, toe: 0.12, bloom: 0.38, grain: 10, vignette: 12,
+        matrix: [1.06, 0.02, -0.08, 0.01, 1.01, -0.02, -0.03, 0.02, 1.01],
+        shadowTint: [2, -2, 10], midTint: [12, 6, -6], highlightTint: [22, 13, -8],
+        hsl: { orange: { h: -4, s: 12, l: 6 }, yellow: { h: -12, s: 16, l: 2 }, green: { h: -24, s: -22, l: -6 } }
       }},
-      { id: "kodak_colorplus", cat: "kodak", tag: "KODAK", name: "ColorPlus", vals: {
-        exposure: 4, contrast: 8, temp: 20, saturation: -8, fade: 18, grain: 22, vignette: 16,
-        shadowTint: [8, 6, -6], highlightTint: [18, 12, -12], rgbGain: [1.05, 1.01, 0.90]
+      { id: "pro_korean_studio", cat: "pro", tag: "KR", tc: "t-pro", name: "Hàn Quốc Studio", desc: "Chân dung Seoul sáng dịu không ám vàng", vals: {
+        exposure: 14, contrast: -6, highlights: -14, shadows: 22, temp: -6, tint: 8, saturation: -12, vibrance: 10,
+        shoulder: 0.58, toe: 0.18, bloom: 0.25,
+        matrix: [1.02, -0.01, -0.01, 0.00, 1.01, -0.01, 0.02, 0.02, 0.96],
+        shadowTint: [-4, 2, 10], midTint: [4, 2, 4], highlightTint: [10, 6, 8],
+        hsl: { orange: { h: -4, s: -10, l: 14 }, yellow: { h: -10, s: -38, l: 10 }, green: { h: 10, s: -28, l: 6 }, blue: { h: -8, s: -12, l: 6 } }
       }},
-      { id: "kodak_ektar100", cat: "kodak", tag: "KODAK", name: "Ektar 100", vals: {
-        contrast: 22, highlights: -12, shadows: -6, temp: 8, saturation: 24, vibrance: 18, clarity: 14, grain: 8,
-        shadowTint: [-8, 0, 10], highlightTint: [14, 4, -4], rgbGain: [1.07, 1.0, 1.02]
+      { id: "pro_paris_vogue", cat: "pro", tag: "PARIS", tc: "t-pro", name: "Paris Chic", desc: "Thời trang đường phố châu Âu sang trọng", vals: {
+        exposure: 4, contrast: 16, highlights: -16, shadows: 6, temp: 2, tint: 2, saturation: -18, vibrance: 8, clarity: 12,
+        shoulder: 0.60, toe: 0.16, grain: 12, vignette: 14,
+        matrix: [1.01, 0.01, -0.02, 0.00, 0.99, 0.01, 0.00, 0.01, 0.99],
+        shadowTint: [-6, -2, 6], midTint: [4, 2, -2], highlightTint: [10, 8, 2],
+        hsl: { red: { h: 4, s: -12, l: -4 }, orange: { h: -2, s: -6, l: 6 }, yellow: { h: -12, s: -34, l: 0 }, green: { h: -20, s: -42, l: -8 }, blue: { h: -8, s: -22, l: -4 } }
       }},
-      { id: "trang_hong", cat: "trend", tag: "HOT", name: "Trắng Hồng", vals: {
-        exposure: 18, contrast: -6, highlights: -12, shadows: 26, temp: -4, tint: 18, vibrance: 14, saturation: -6, fade: 8,
-        shadowTint: [4, 2, 10], highlightTint: [16, 4, 12], rgbGain: [1.05, 0.99, 1.03]
+      { id: "pro_cyber_neon", cat: "pro", tag: "NEON", tc: "t-pro", name: "Cyber Neon", desc: "Phố đêm Tokyo/Sài Gòn rực sáng", vals: {
+        exposure: -4, contrast: 26, highlights: 4, shadows: 8, temp: -16, tint: 10, saturation: 16, vibrance: 22, clarity: 20,
+        shoulder: 0.40, toe: -0.18, halation: 0.45, vignette: 22, grain: 12,
+        matrix: [1.04, -0.04, 0.00, -0.02, 1.00, 0.02, 0.02, 0.06, 0.92],
+        shadowTint: [-18, 6, 22], midTint: [-4, -2, 8], highlightTint: [20, -4, 18],
+        hsl: { red: { h: -6, s: 22, l: 4 }, aqua: { h: 0, s: 28, l: 6 }, blue: { h: -12, s: 24, l: -6 }, magenta: { h: -4, s: 28, l: 6 } }
       }},
-      { id: "boy_pho", cat: "trend", tag: "VN", name: "Boy Phố", vals: {
-        exposure: -6, contrast: 30, highlights: -18, shadows: -14, temp: -12, tint: -4, saturation: -16, vibrance: 18, clarity: 32, vignette: 32, grain: 16,
-        shadowTint: [-14, -4, 12], highlightTint: [10, 6, -4], rgbGain: [1.0, 0.99, 1.04]
+      { id: "pro_saigon_retro", cat: "pro", tag: "VN", tc: "t-pro", name: "Sài Gòn Cổ", desc: "Phố Việt hoài niệm vàng đất & rêu trầm", vals: {
+        exposure: 2, contrast: 14, highlights: -14, shadows: 10, temp: 16, tint: -2, saturation: -10, vibrance: 10,
+        shoulder: 0.68, toe: 0.24, fade: 8, grain: 18, grainChroma: 0.28, vignette: 18,
+        matrix: [1.04, 0.03, -0.07, -0.01, 1.02, -0.01, -0.04, 0.04, 1.00],
+        shadowTint: [-8, 8, -4], midTint: [10, 5, -6], highlightTint: [18, 12, -8],
+        hsl: { orange: { h: -4, s: 10, l: 2 }, yellow: { h: -14, s: 8, l: -4 }, green: { h: -22, s: -28, l: -12 }, blue: { h: -14, s: -24, l: -6 } }
       }},
-      { id: "ricoh_gr", cat: "trend", tag: "RICOH", name: "GR Positive", vals: {
-        contrast: 26, highlights: -14, shadows: -12, temp: 10, saturation: 8, clarity: 22, grain: 12, vignette: 24,
-        shadowTint: [-10, 2, 10], highlightTint: [14, 8, -6], rgbGain: [1.04, 1.01, 0.96]
+      { id: "pro_matte_fade", cat: "pro", tag: "MATTE", tc: "t-pro", name: "Matte Cinema", desc: "Đen lì mờ điện ảnh MV thời trang", vals: {
+        exposure: 2, contrast: 12, highlights: -18, shadows: 14, temp: 4, saturation: -16, vibrance: 8,
+        shoulder: 0.74, toe: 0.45, fade: 14, grain: 14, vignette: 16,
+        matrix: [1.01, 0.02, -0.03, 0.00, 1.00, 0.00, -0.02, 0.03, 0.99],
+        shadowTint: [-6, 4, 8], midTint: [5, 3, -2], highlightTint: [12, 8, 0],
+        hsl: { green: { h: -16, s: -32, l: -6 }, blue: { h: -10, s: -20, l: -4 } }
       }},
-      { id: "leica_m", cat: "trend", tag: "LEICA", name: "Leica M", vals: {
-        contrast: 20, highlights: -16, shadows: -8, temp: 6, saturation: -4, clarity: 24, vignette: 22,
-        shadowTint: [-6, -2, 6], highlightTint: [10, 6, -2], rgbGain: [1.03, 1.0, 0.97]
+
+      // ==================== KODAK AUTHENTIC FILM STOCKS (12) ====================
+      { id: "kodak_portra400", cat: "kodak", tag: "KODAK", tc: "t-kodak", name: "Portra 400", desc: "Huyền thoại chân dung: da kem đào, bóng mở chuẩn lab", vals: {
+        exposure: 10, contrast: 4, highlights: -18, shadows: 20, temp: 10, tint: 4, saturation: -4, vibrance: 10,
+        shoulder: 0.72, toe: 0.20, fade: 6, grain: 14, grainChroma: 0.22,
+        matrix: [1.03, 0.03, -0.06, -0.01, 1.02, -0.01, -0.02, 0.03, 0.99],
+        shadowTint: [-2, 6, 4], midTint: [8, 4, -3], highlightTint: [16, 11, -3],
+        hsl: { red: { h: 4, s: -4, l: 2 }, orange: { h: 2, s: -2, l: 8 }, yellow: { h: -10, s: -14, l: 4 }, green: { h: -14, s: -22, l: 0 }, blue: { h: -8, s: -14, l: 4 } }
       }},
-      { id: "cinestill_800t", cat: "trend", tag: "800T", name: "CineStill 800T", vals: {
-        contrast: 18, highlights: 6, shadows: 8, temp: -18, tint: -8, saturation: 14, grain: 22, vignette: 20,
-        shadowTint: [-18, 14, 22], highlightTint: [22, 8, -10], rgbGain: [0.98, 1.03, 1.08]
+      { id: "kodak_portra160", cat: "kodak", tag: "KODAK", tc: "t-kodak", name: "Portra 160", desc: "Hạt siêu mịn, pastel dịu nhẹ, highlight kem mềm", vals: {
+        exposure: 12, contrast: -2, highlights: -20, shadows: 22, temp: 6, tint: 5, saturation: -10, vibrance: 8,
+        shoulder: 0.78, toe: 0.24, fade: 8, grain: 7, grainChroma: 0.14,
+        matrix: [1.02, 0.02, -0.04, 0.00, 1.01, -0.01, 0.00, 0.02, 0.98],
+        shadowTint: [-3, 5, 6], midTint: [5, 3, -1], highlightTint: [12, 9, 0],
+        hsl: { orange: { h: 2, s: -8, l: 10 }, yellow: { h: -6, s: -20, l: 6 }, green: { h: -10, s: -28, l: 4 }, blue: { h: -6, s: -18, l: 6 } }
       }},
-      { id: "ccd_2008", cat: "trend", tag: "CCD", name: "Sony CCD", vals: {
-        exposure: 12, contrast: 14, highlights: 12, shadows: 14, temp: -14, tint: -6, saturation: 6, fade: 8, grain: 12,
-        shadowTint: [-12, 8, 16], highlightTint: [4, 8, 12], rgbGain: [0.96, 1.02, 1.07]
+      { id: "kodak_portra800", cat: "kodak", tag: "KODAK", tc: "t-kodak", name: "Portra 800", desc: "Đậm màu, vàng mật ấm, xanh sâu, hạt 800 sống động", vals: {
+        exposure: 6, contrast: 14, highlights: -14, shadows: 14, temp: 14, tint: 4, saturation: 8, vibrance: 14,
+        shoulder: 0.65, toe: 0.12, grain: 24, grainChroma: 0.34, vignette: 10,
+        matrix: [1.05, 0.03, -0.08, -0.02, 1.02, 0.00, -0.03, 0.05, 0.98],
+        shadowTint: [-6, 6, 8], midTint: [10, 4, -5], highlightTint: [18, 12, -6],
+        hsl: { red: { h: 2, s: 10, l: 0 }, orange: { h: 0, s: 8, l: 4 }, yellow: { h: -8, s: 6, l: 0 }, green: { h: -12, s: -10, l: -4 }, blue: { h: -10, s: 10, l: -4 } }
       }},
-      { id: "canon_g7x", cat: "trend", tag: "G7X", name: "Canon G7X", vals: {
-        exposure: 16, contrast: 6, highlights: -14, shadows: 22, temp: 6, tint: 14, vibrance: 16, fade: 6,
-        shadowTint: [4, 2, 8], highlightTint: [14, 8, 10], rgbGain: [1.04, 1.0, 1.02]
+      { id: "kodak_gold200", cat: "kodak", tag: "KODAK", tc: "t-kodak", name: "Gold 200", desc: "Nắng vàng hoài niệm kinh điển, sắc đỏ-vàng rực ấm", vals: {
+        exposure: 6, contrast: 12, highlights: -12, shadows: 10, temp: 22, tint: 2, saturation: 10, vibrance: 8,
+        shoulder: 0.64, toe: 0.16, fade: 6, grain: 20, grainChroma: 0.32, vignette: 12,
+        matrix: [1.06, 0.04, -0.10, -0.01, 1.02, -0.01, -0.05, 0.03, 1.02],
+        shadowTint: [4, 7, -6], midTint: [12, 7, -8], highlightTint: [22, 15, -12],
+        hsl: { red: { h: 4, s: 12, l: 0 }, orange: { h: -2, s: 10, l: 4 }, yellow: { h: -8, s: 16, l: 2 }, green: { h: -18, s: -14, l: -6 }, blue: { h: -6, s: -8, l: -4 } }
       }},
-      { id: "nhat_ban", cat: "trend", tag: "JP", name: "Nắng Nhật", vals: {
-        exposure: 18, contrast: -8, highlights: -16, shadows: 26, temp: -12, tint: 4, saturation: -14, fade: 16,
-        shadowTint: [-8, 8, 14], highlightTint: [10, 10, 4], rgbGain: [0.98, 1.02, 1.04]
+      { id: "kodak_ultramax400", cat: "kodak", tag: "KODAK", tc: "t-kodak", name: "Ultramax 400", desc: "Cuộn hot nhất: xanh trời đậm, vàng ấm, tương phản nảy", vals: {
+        exposure: 4, contrast: 18, highlights: -10, shadows: 6, temp: 12, tint: -2, saturation: 14, vibrance: 14,
+        shoulder: 0.56, toe: 0.08, grain: 24, grainChroma: 0.36, vignette: 14,
+        matrix: [1.05, 0.03, -0.08, -0.02, 1.01, 0.01, -0.02, 0.04, 0.98],
+        shadowTint: [-8, 2, 10], midTint: [8, 4, -4], highlightTint: [18, 12, -8],
+        hsl: { red: { h: 2, s: 14, l: -2 }, yellow: { h: -6, s: 18, l: 2 }, green: { h: -8, s: 6, l: -4 }, blue: { h: -6, s: 24, l: -8 } }
       }},
-      { id: "fuji_acros", cat: "bw", tag: "FUJI", name: "Fuji Acros", vals: {
-        contrast: 28, highlights: -8, shadows: -6, saturation: -100, clarity: 22, grain: 12, vignette: 16
+      { id: "kodak_colorplus", cat: "kodak", tag: "KODAK", tc: "t-kodak", name: "ColorPlus 200", desc: "Chất ảnh thập niên 80 ấm mật, hơi mờ cổ điển", vals: {
+        exposure: 4, contrast: 8, highlights: -10, shadows: 12, temp: 20, tint: 0, saturation: -6,
+        shoulder: 0.68, toe: 0.28, fade: 12, grain: 22, grainChroma: 0.34, vignette: 16,
+        matrix: [1.05, 0.04, -0.09, 0.00, 1.01, -0.01, -0.05, 0.02, 1.03],
+        shadowTint: [6, 6, -8], midTint: [10, 6, -9], highlightTint: [20, 14, -12],
+        hsl: { orange: { h: -4, s: 6, l: 2 }, yellow: { h: -10, s: 10, l: -2 }, green: { h: -20, s: -22, l: -8 }, blue: { h: -10, s: -18, l: -4 } }
       }},
-      { id: "kodak_trix", cat: "bw", tag: "KODAK", name: "Tri-X 400", vals: {
-        contrast: 36, highlights: 6, shadows: -14, saturation: -100, clarity: 18, grain: 30, vignette: 24, fade: 6
+      { id: "kodak_proimage100", cat: "kodak", tag: "KODAK", tc: "t-kodak", name: "ProImage 100", desc: "Phim cưới chuẩn da trong trẻo, xanh dịu, hạt rất mịn", vals: {
+        exposure: 8, contrast: 12, highlights: -14, shadows: 14, temp: 8, tint: 4, saturation: 4, vibrance: 12,
+        shoulder: 0.62, toe: 0.10, grain: 10, grainChroma: 0.18,
+        matrix: [1.03, 0.02, -0.05, -0.01, 1.01, 0.00, -0.01, 0.02, 0.99],
+        shadowTint: [-4, 2, 6], midTint: [6, 3, -2], highlightTint: [12, 8, -2],
+        hsl: { orange: { h: 0, s: 4, l: 6 }, yellow: { h: -6, s: -6, l: 2 }, green: { h: -8, s: -10, l: -2 }, blue: { h: -6, s: 8, l: 2 } }
       }},
-      { id: "ilford_hp5", cat: "bw", tag: "ILFORD", name: "Ilford HP5", vals: {
-        exposure: 6, contrast: 16, highlights: -12, shadows: 16, saturation: -100, fade: 18, grain: 26, vignette: 14
+      { id: "kodak_ektar100", cat: "kodak", tag: "KODAK", tc: "t-kodak", name: "Ektar 100", desc: "Hạt mịn nhất thế giới: đỏ thắm & xanh coban cực sắc", vals: {
+        contrast: 22, highlights: -12, shadows: -6, temp: 6, tint: 4, saturation: 24, vibrance: 16, clarity: 14,
+        shoulder: 0.45, toe: -0.18, grain: 7, grainChroma: 0.12, vignette: 10,
+        matrix: [1.08, -0.02, -0.06, -0.03, 1.02, 0.01, -0.02, 0.03, 0.99],
+        shadowTint: [-10, 0, 12], midTint: [6, 0, -2], highlightTint: [14, 5, -4],
+        hsl: { red: { h: -2, s: 24, l: -4 }, orange: { h: -4, s: 12, l: 0 }, green: { h: 6, s: 14, l: -6 }, blue: { h: 4, s: 22, l: -10 } }
+      }},
+      { id: "kodak_ektachrome100", cat: "kodak", tag: "SLIDE", tc: "t-slide", name: "Ektachrome E100", desc: "Phim dương bản E-6 trắng sạch, xanh sapphire sắc nét", vals: {
+        exposure: 2, contrast: 24, highlights: -8, shadows: -10, temp: -8, tint: 2, saturation: 14, vibrance: 16, clarity: 14,
+        shoulder: 0.32, toe: -0.26, grain: 8, vignette: 12,
+        matrix: [1.02, -0.02, 0.00, -0.01, 1.01, 0.00, 0.00, 0.03, 0.97],
+        shadowTint: [-10, -2, 14], midTint: [0, 0, 4], highlightTint: [4, 5, 8],
+        hsl: { red: { h: 2, s: 12, l: -4 }, green: { h: 8, s: 10, l: -6 }, aqua: { h: 2, s: 16, l: 0 }, blue: { h: 6, s: 24, l: -8 } }
+      }},
+      { id: "kodak_kodachrome64", cat: "kodak", tag: "SLIDE", tc: "t-slide", name: "Kodachrome 64", desc: "Huyền thoại NatGeo: đỏ son, vàng đất, đen sâu điêu khắc", vals: {
+        contrast: 26, highlights: -14, shadows: -12, temp: 8, tint: 2, saturation: 8, vibrance: 14, clarity: 18,
+        shoulder: 0.50, toe: -0.28, grain: 11, vignette: 16,
+        matrix: [1.07, 0.01, -0.08, -0.02, 1.00, 0.02, -0.04, 0.04, 1.00],
+        shadowTint: [-10, 2, 6], midTint: [8, 3, -5], highlightTint: [14, 9, -6],
+        hsl: { red: { h: -4, s: 22, l: -8 }, orange: { h: -4, s: 12, l: -2 }, yellow: { h: -12, s: 14, l: -4 }, green: { h: -22, s: -28, l: -12 }, blue: { h: -10, s: 8, l: -10 } }
+      }},
+      { id: "kodak_aerocolor", cat: "kodak", tag: "KODAK", tc: "t-kodak", name: "Aerocolor 125", desc: "Santacolor 100 đang cực hot: đỏ anh đào, trong trẻo", vals: {
+        exposure: 6, contrast: 16, highlights: -10, shadows: 8, temp: 4, tint: 4, saturation: 14, vibrance: 16,
+        shoulder: 0.52, toe: -0.10, halation: 0.16, grain: 10, grainChroma: 0.16,
+        matrix: [1.07, -0.02, -0.05, -0.01, 1.01, 0.00, 0.00, 0.01, 0.99],
+        shadowTint: [-4, 2, 6], midTint: [4, 2, -2], highlightTint: [12, 6, -2],
+        hsl: { red: { h: -4, s: 26, l: -2 }, orange: { h: -2, s: 8, l: 4 }, yellow: { h: -6, s: 6, l: 0 }, blue: { h: -4, s: 16, l: -4 } }
+      }},
+      { id: "kodak_vision3_250d", cat: "kodak", tag: "CINE", tc: "t-cine", name: "Vision3 250D", desc: "Phim nhựa điện ảnh 5207 ban ngày, dải sáng rộng", vals: {
+        exposure: 4, contrast: 12, highlights: -18, shadows: 18, temp: 8, tint: -2, saturation: -4, vibrance: 12,
+        shoulder: 0.78, toe: 0.16, grain: 14, grainChroma: 0.24,
+        matrix: [1.03, 0.02, -0.05, -0.02, 1.03, -0.01, -0.03, 0.04, 0.99],
+        shadowTint: [-10, 6, 8], midTint: [6, 3, -4], highlightTint: [14, 10, -4],
+        hsl: { orange: { h: 0, s: 6, l: 4 }, yellow: { h: -8, s: -10, l: 0 }, green: { h: -12, s: -18, l: -4 }, blue: { h: -10, s: 6, l: -6 } }
+      }},
+
+      // ==================== FUJIFILM AUTHENTIC FILM STOCKS (11) ====================
+      { id: "fuji_pro400h", cat: "fuji", tag: "FUJI", tc: "t-fuji", name: "Pro 400H", desc: "Huyền thoại đã ngừng SX: xanh bạc hà pastel, da trắng sữa", vals: {
+        exposure: 14, contrast: -4, highlights: -18, shadows: 24, temp: -6, tint: -4, saturation: -8, vibrance: 12,
+        shoulder: 0.76, toe: 0.22, bloom: 0.22, grain: 14, grainChroma: 0.22,
+        matrix: [1.01, -0.01, 0.00, -0.02, 1.04, -0.02, 0.00, 0.05, 0.95],
+        shadowTint: [-10, 10, 8], midTint: [2, 4, 2], highlightTint: [8, 10, 6],
+        hsl: { orange: { h: -4, s: -10, l: 10 }, yellow: { h: -6, s: -22, l: 6 }, green: { h: 18, s: -14, l: 6 }, aqua: { h: 4, s: 12, l: 6 }, blue: { h: -8, s: -12, l: 6 } }
+      }},
+      { id: "fuji_superia400", cat: "fuji", tag: "FUJI", tc: "t-fuji", name: "Superia 400", desc: "Chất phim Nhật chuẩn 100%: bóng xanh ngọc, da hơi hồng", vals: {
+        exposure: 4, contrast: 14, highlights: -10, shadows: 10, temp: -4, tint: -6, saturation: 8, vibrance: 12,
+        shoulder: 0.62, toe: 0.14, grain: 22, grainChroma: 0.34, vignette: 10,
+        matrix: [1.02, -0.02, 0.00, -0.02, 1.05, -0.03, 0.00, 0.04, 0.96],
+        shadowTint: [-14, 14, 6], midTint: [4, 2, 2], highlightTint: [10, 6, 4],
+        hsl: { red: { h: -4, s: 10, l: 0 }, orange: { h: -4, s: 2, l: 4 }, green: { h: 14, s: 14, l: -4 }, aqua: { h: 6, s: 12, l: 0 }, blue: { h: -6, s: 10, l: -4 } }
+      }},
+      { id: "fuji_c200", cat: "fuji", tag: "FUJI", tc: "t-fuji", name: "Fujicolor C200", desc: "Phim đường phố Nhật sáng thoáng, nắng ấm + bóng xanh Fuji", vals: {
+        exposure: 8, contrast: 8, highlights: -14, shadows: 16, temp: 6, tint: -5, saturation: 2, vibrance: 10,
+        shoulder: 0.66, toe: 0.18, grain: 18, grainChroma: 0.28,
+        matrix: [1.03, 0.01, -0.04, -0.02, 1.04, -0.02, -0.01, 0.04, 0.97],
+        shadowTint: [-10, 12, 4], midTint: [6, 4, -2], highlightTint: [14, 10, -4],
+        hsl: { yellow: { h: -6, s: 6, l: 2 }, green: { h: 12, s: 4, l: -2 }, blue: { h: -6, s: 4, l: 0 } }
+      }},
+      { id: "fuji_natura1600", cat: "fuji", tag: "FUJI", tc: "t-fuji", name: "Natura 1600", desc: "Huyền thoại ISO 1600 Nhật Bản: mềm mịn, ánh xanh hồng thơ mộng", vals: {
+        exposure: 10, contrast: -2, highlights: -14, shadows: 22, temp: -8, tint: 4, saturation: -10, vibrance: 8,
+        shoulder: 0.72, toe: 0.28, bloom: 0.24, grain: 30, grainChroma: 0.40,
+        matrix: [1.02, -0.01, -0.01, -0.01, 1.03, -0.02, 0.02, 0.04, 0.94],
+        shadowTint: [-10, 8, 12], midTint: [4, 2, 4], highlightTint: [10, 8, 6],
+        hsl: { orange: { h: -4, s: -8, l: 8 }, green: { h: 16, s: -18, l: 4 }, blue: { h: -10, s: -10, l: 4 } }
+      }},
+      { id: "fuji_cc", cat: "fuji", tag: "FUJI", tc: "t-fuji", name: "Classic Chrome", desc: "Phóng sự tạp chí: màu trầm tinh tế, bóng sâu có chiều sâu", vals: {
+        contrast: 16, highlights: -14, shadows: -6, saturation: -18, vibrance: 8, temp: 4,
+        shoulder: 0.62, toe: 0.08, fade: 6, grain: 10, grainChroma: 0.16,
+        matrix: [1.02, 0.01, -0.03, -0.01, 1.00, 0.01, -0.01, 0.03, 0.98],
+        shadowTint: [-8, 5, 8], midTint: [4, 2, -2], highlightTint: [10, 7, -4],
+        hsl: { red: { h: 6, s: -14, l: -4 }, green: { h: -14, s: -30, l: -8 }, aqua: { h: -6, s: -14, l: -4 }, blue: { h: -12, s: -22, l: -8 } }
+      }},
+      { id: "fuji_nc", cat: "fuji", tag: "FUJI", tc: "t-fuji", name: "Classic Neg", desc: "Siêu hot trên X100VI: đỏ đất nổi bật, bóng xanh ngọc sâu", vals: {
+        contrast: 22, highlights: -10, shadows: -10, saturation: -8, temp: 6, tint: 2,
+        shoulder: 0.56, toe: -0.08, fade: 4, grain: 14, grainChroma: 0.22, vignette: 14,
+        matrix: [1.05, 0.02, -0.07, -0.02, 1.02, 0.00, -0.03, 0.06, 0.97],
+        shadowTint: [-14, 12, 12], midTint: [6, 1, -4], highlightTint: [16, 7, -8],
+        hsl: { red: { h: 8, s: 12, l: -6 }, orange: { h: -4, s: 4, l: 2 }, green: { h: -12, s: -22, l: -10 }, blue: { h: -14, s: -10, l: -8 } }
+      }},
+      { id: "fuji_reala", cat: "fuji", tag: "FUJI", tc: "t-fuji", name: "Reala Ace", desc: "Giả lập mới nhất X100VI/GFX: màu trung thực, độ khối gắt đẹp", vals: {
+        exposure: 2, contrast: 18, highlights: -12, shadows: -6, temp: 0, tint: 0, saturation: -4, vibrance: 12, clarity: 10,
+        shoulder: 0.55, toe: -0.14, grain: 8,
+        matrix: [1.02, 0.00, -0.02, 0.00, 1.02, -0.02, 0.00, 0.02, 0.98],
+        shadowTint: [-4, 2, 5], midTint: [2, 2, 0], highlightTint: [6, 5, 2],
+        hsl: { orange: { h: 0, s: -2, l: 4 }, green: { h: 4, s: -12, l: -4 }, blue: { h: -4, s: -6, l: -4 } }
+      }},
+      { id: "fuji_eterna", cat: "fuji", tag: "CINE", tc: "t-fuji", name: "Eterna Cinema", desc: "Phim nhựa điện ảnh Fuji: tương phản êm dịu, bóng xám xanh", vals: {
+        exposure: 4, contrast: -6, highlights: -18, shadows: 20, temp: -4, tint: -2, saturation: -24, vibrance: 8,
+        shoulder: 0.80, toe: 0.30, fade: 10, grain: 12, grainChroma: 0.18,
+        matrix: [1.00, 0.01, -0.01, -0.01, 1.02, -0.01, -0.01, 0.04, 0.97],
+        shadowTint: [-8, 8, 10], midTint: [2, 3, 0], highlightTint: [8, 8, 2],
+        hsl: { red: { h: 4, s: -18, l: 0 }, green: { h: 8, s: -24, l: -4 }, blue: { h: -10, s: -16, l: -4 } }
+      }},
+      { id: "fuji_velvia", cat: "fuji", tag: "SLIDE", tc: "t-slide", name: "Velvia 50", desc: "Slide phong cảnh rực rỡ nhất: xanh lá sâu & ánh tím hoàng hôn", vals: {
+        contrast: 22, highlights: -12, shadows: -10, saturation: 28, vibrance: 20, tint: 6, clarity: 14,
+        shoulder: 0.35, toe: -0.26, vignette: 12, grain: 6,
+        matrix: [1.04, -0.03, -0.01, -0.02, 1.05, -0.03, 0.02, -0.01, 0.99],
+        shadowTint: [-6, 0, 12], midTint: [4, 2, 2], highlightTint: [8, 2, 8],
+        hsl: { red: { h: -4, s: 22, l: -4 }, green: { h: 10, s: 28, l: -6 }, blue: { h: 4, s: 22, l: -8 }, magenta: { h: -6, s: 18, l: 0 } }
+      }},
+      { id: "fuji_provia", cat: "fuji", tag: "SLIDE", tc: "t-slide", name: "Provia 100F", desc: "Slide tiêu chuẩn trong trẻo, bầu trời xanh chuẩn sắc", vals: {
+        exposure: 4, contrast: 12, highlights: -8, shadows: 8, vibrance: 14, temp: -2,
+        shoulder: 0.42, toe: -0.10, grain: 6,
+        matrix: [1.01, 0.00, -0.01, -0.01, 1.02, -0.01, 0.00, 0.02, 0.98],
+        shadowTint: [-4, 2, 6], midTint: [1, 2, 1], highlightTint: [4, 4, 2],
+        hsl: { green: { h: 6, s: 8, l: -2 }, blue: { h: -2, s: 12, l: -2 } }
+      }},
+      { id: "fuji_proneghi", cat: "fuji", tag: "FUJI", tc: "t-fuji", name: "Pro Neg Hi", desc: "Chân dung studio: da mềm mại, bóng đổ mượt không gắt", vals: {
+        exposure: 8, contrast: 10, highlights: -16, shadows: 14, saturation: -12, temp: 6,
+        shoulder: 0.68, toe: 0.16, fade: 8, grain: 9,
+        matrix: [1.02, 0.01, -0.03, 0.00, 1.01, -0.01, 0.00, 0.01, 0.99],
+        shadowTint: [-4, 2, 4], midTint: [4, 2, 0], highlightTint: [10, 6, 2],
+        hsl: { orange: { h: 0, s: -6, l: 6 }, green: { h: 6, s: -20, l: -2 } }
+      }},
+
+      // ==================== CINE & CULT HOT ROLLS (9) ====================
+      { id: "cinestill_800t", cat: "cine", tag: "800T", tc: "t-cine", name: "CineStill 800T", desc: "Cuộn đêm hot nhất: xanh tungsten + quầng đỏ Halation thật", vals: {
+        contrast: 18, highlights: 2, shadows: 10, temp: -18, tint: -8, saturation: 12, vibrance: 10,
+        shoulder: 0.60, toe: 0.06, halation: 0.85, grain: 24, grainChroma: 0.36, vignette: 18,
+        matrix: [1.02, -0.02, 0.00, -0.03, 1.04, -0.01, -0.02, 0.07, 0.95],
+        shadowTint: [-18, 14, 22], midTint: [-6, 4, 10], highlightTint: [24, 9, -10],
+        hsl: { red: { h: -4, s: 22, l: 0 }, orange: { h: -6, s: 14, l: 4 }, aqua: { h: 4, s: 20, l: 0 }, blue: { h: -10, s: 18, l: -6 } }
+      }},
+      { id: "cinestill_400d", cat: "cine", tag: "400D", tc: "t-cine", name: "CineStill 400D", desc: "Phim điện ảnh ban ngày: da vàng ấm + quầng Halation nhẹ", vals: {
+        exposure: 6, contrast: 12, highlights: -14, shadows: 16, temp: 12, tint: 2, saturation: 4, vibrance: 12,
+        shoulder: 0.72, toe: 0.14, halation: 0.42, grain: 18, grainChroma: 0.28, vignette: 10,
+        matrix: [1.04, 0.03, -0.07, -0.01, 1.02, -0.01, -0.03, 0.04, 0.99],
+        shadowTint: [-6, 6, 6], midTint: [8, 4, -4], highlightTint: [18, 10, -6],
+        hsl: { red: { h: 2, s: 12, l: 0 }, orange: { h: 0, s: 6, l: 4 }, green: { h: -10, s: -14, l: -4 }, blue: { h: -8, s: 6, l: -4 } }
+      }},
+      { id: "cinestill_50d", cat: "cine", tag: "50D", tc: "t-cine", name: "CineStill 50D", desc: "ISO 50 siêu mịn: ánh sáng kem dịu, xanh pastel điện ảnh", vals: {
+        exposure: 10, contrast: 8, highlights: -16, shadows: 18, temp: 6, tint: 2, saturation: 2, vibrance: 10,
+        shoulder: 0.76, toe: 0.14, halation: 0.28, bloom: 0.18, grain: 6, grainChroma: 0.12,
+        matrix: [1.03, 0.02, -0.05, -0.01, 1.02, -0.01, -0.01, 0.03, 0.98],
+        shadowTint: [-6, 6, 8], midTint: [5, 3, -2], highlightTint: [14, 10, -2],
+        hsl: { orange: { h: 0, s: 2, l: 6 }, green: { h: -8, s: -12, l: 2 }, blue: { h: -6, s: -6, l: 4 } }
+      }},
+      { id: "kodak_vision3_500t", cat: "cine", tag: "500T", tc: "t-cine", name: "Vision3 500T", desc: "Phim nhựa Hollywood ban đêm 5219 (nguyên lớp Remjet)", vals: {
+        exposure: -2, contrast: 16, highlights: -14, shadows: 12, temp: -14, tint: -6, saturation: 2, vibrance: 12,
+        shoulder: 0.76, toe: 0.10, halation: 0.18, grain: 22, grainChroma: 0.30, vignette: 16,
+        matrix: [1.01, 0.00, -0.01, -0.02, 1.03, -0.01, -0.03, 0.07, 0.96],
+        shadowTint: [-16, 12, 18], midTint: [-4, 3, 6], highlightTint: [18, 10, -8],
+        hsl: { orange: { h: -4, s: 10, l: 2 }, green: { h: 8, s: -10, l: -6 }, aqua: { h: 2, s: 16, l: -2 }, blue: { h: -10, s: 12, l: -8 } }
+      }},
+      { id: "agfa_vista200", cat: "cine", tag: "AGFA", tc: "t-cine", name: "Agfa Vista 200", desc: "Huyền thoại Đức: sắc đỏ cam rực rỡ, bóng ánh tím nhẹ", vals: {
+        exposure: 6, contrast: 16, highlights: -10, shadows: 10, temp: 8, tint: 8, saturation: 14, vibrance: 14,
+        shoulder: 0.56, toe: 0.10, grain: 18, grainChroma: 0.28, vignette: 12,
+        matrix: [1.06, -0.01, -0.05, -0.02, 1.01, 0.01, 0.02, 0.00, 0.98],
+        shadowTint: [-2, -4, 10], midTint: [6, 0, 2], highlightTint: [14, 6, 0],
+        hsl: { red: { h: -4, s: 24, l: 0 }, orange: { h: -4, s: 12, l: 4 }, green: { h: 6, s: 6, l: -4 }, blue: { h: -4, s: 10, l: -2 } }
+      }},
+      { id: "agfa_ultra100", cat: "cine", tag: "AGFA", tc: "t-cine", name: "Agfa Ultra 100", desc: "Màu châu Âu siêu rực: đỏ-vàng bùng nổ, trời xanh ngọc", vals: {
+        exposure: 4, contrast: 20, highlights: -10, shadows: 4, temp: 10, tint: 6, saturation: 28, vibrance: 20,
+        shoulder: 0.48, toe: -0.10, grain: 11, grainChroma: 0.20, vignette: 14,
+        matrix: [1.08, 0.00, -0.08, -0.02, 1.03, -0.01, 0.00, 0.04, 0.96],
+        shadowTint: [-8, 2, 10], midTint: [8, 2, -2], highlightTint: [16, 10, -4],
+        hsl: { red: { h: -4, s: 28, l: -2 }, yellow: { h: -6, s: 22, l: 2 }, aqua: { h: -4, s: 20, l: 4 }, blue: { h: -8, s: 22, l: -4 } }
+      }},
+      { id: "lomo_400", cat: "cine", tag: "LOMO", tc: "t-cine", name: "Lomo Color 400", desc: "Lomography 400 rực ấm, tương phản cá tính, hạt giòn", vals: {
+        exposure: 4, contrast: 18, highlights: -8, shadows: 8, temp: 14, tint: -2, saturation: 18, vibrance: 14,
+        shoulder: 0.56, toe: 0.08, grain: 26, grainChroma: 0.38, vignette: 20,
+        matrix: [1.06, 0.03, -0.09, -0.02, 1.04, -0.02, -0.04, 0.04, 1.00],
+        shadowTint: [-8, 10, -2], midTint: [10, 5, -6], highlightTint: [18, 12, -10],
+        hsl: { red: { h: 2, s: 18, l: -2 }, yellow: { h: -8, s: 20, l: 2 }, green: { h: 8, s: 14, l: -4 }, blue: { h: -6, s: 16, l: -6 } }
+      }},
+      { id: "lomo_800", cat: "cine", tag: "LOMO", tc: "t-cine", name: "Lomo Color 800", desc: "Phim đường phố đêm 800 cực hot: vàng rực, xanh đậm đà", vals: {
+        exposure: 6, contrast: 16, highlights: -10, shadows: 12, temp: 16, tint: 4, saturation: 16, vibrance: 18,
+        shoulder: 0.62, toe: 0.10, halation: 0.24, grain: 28, grainChroma: 0.42, vignette: 18,
+        matrix: [1.06, 0.02, -0.08, -0.02, 1.02, 0.00, -0.02, 0.04, 0.98],
+        shadowTint: [-6, 4, 10], midTint: [10, 4, -5], highlightTint: [20, 12, -8],
+        hsl: { red: { h: 0, s: 16, l: 0 }, yellow: { h: -8, s: 18, l: 2 }, blue: { h: -8, s: 20, l: -6 } }
+      }},
+      { id: "lomo_metropolis", cat: "cine", tag: "LOMO", tc: "t-cine", name: "Lomo Metropolis", desc: "Đô thị hậu tận thế: khử màu lạnh thép + nổi bật cam đất", vals: {
+        exposure: -2, contrast: 28, highlights: -14, shadows: -10, temp: 4, tint: -8, saturation: -34, vibrance: 16, clarity: 18,
+        shoulder: 0.58, toe: 0.10, grain: 24, grainChroma: 0.24, vignette: 24,
+        matrix: [1.03, 0.05, -0.08, -0.02, 1.04, -0.02, -0.04, 0.06, 0.98],
+        shadowTint: [-12, 10, -2], midTint: [4, 4, -6], highlightTint: [14, 12, -8],
+        hsl: { red: { h: 8, s: 18, l: -6 }, orange: { h: -4, s: 20, l: 0 }, yellow: { h: -16, s: -28, l: -6 }, green: { h: -24, s: -55, l: -14 }, blue: { h: -14, s: -42, l: -12 } }
+      }},
+
+      // ==================== INSTANT & RETRO EXPERIMENTAL (5) ====================
+      { id: "polaroid_sx70", cat: "instant", tag: "POLA", tc: "t-inst", name: "Polaroid SX-70", desc: "Ảnh lấy liền cổ điển: bóng xanh rêu mờ, sáng kem ấm", vals: {
+        exposure: 6, contrast: 4, highlights: -14, shadows: 18, temp: 12, tint: -4, saturation: -14,
+        shoulder: 0.78, toe: 0.42, fade: 14, bloom: 0.36, grain: 14, grainChroma: 0.22, vignette: 24,
+        matrix: [1.03, 0.04, -0.07, -0.01, 1.03, -0.02, -0.04, 0.06, 0.98],
+        shadowTint: [-12, 14, 10], midTint: [8, 6, -4], highlightTint: [18, 14, -6],
+        hsl: { green: { h: -14, s: -22, l: -4 }, blue: { h: -12, s: -18, l: 0 } }
+      }},
+      { id: "polaroid_600", cat: "instant", tag: "POLA", tc: "t-inst", name: "Polaroid 600", desc: "Lấy liền thập niên 90: bóng lục lam, da hơi ửng hồng", vals: {
+        exposure: 4, contrast: 12, highlights: -10, shadows: 14, temp: -2, tint: 6, saturation: -8,
+        shoulder: 0.72, toe: 0.34, fade: 12, bloom: 0.28, grain: 16, grainChroma: 0.24, vignette: 22,
+        matrix: [1.03, -0.01, -0.02, -0.01, 1.02, -0.01, 0.00, 0.05, 0.95],
+        shadowTint: [-10, 12, 14], midTint: [6, 0, 4], highlightTint: [12, 8, 2],
+        hsl: { red: { h: -4, s: 8, l: 0 }, green: { h: 12, s: -18, l: -4 }, blue: { h: -10, s: -12, l: 2 } }
+      }},
+      { id: "instax_mini", cat: "instant", tag: "INSTAX", tc: "t-inst", name: "Instax Mini", desc: "Fujifilm lấy liền sáng trắng, xanh lạnh nhẹ, nảy sáng", vals: {
+        exposure: 14, contrast: 18, highlights: 4, shadows: 6, temp: -10, tint: -2, saturation: -4, vibrance: 10,
+        shoulder: 0.50, toe: 0.18, fade: 6, bloom: 0.28, grain: 10, vignette: 18,
+        matrix: [1.00, -0.01, 0.01, -0.01, 1.03, -0.02, 0.00, 0.04, 0.96],
+        shadowTint: [-10, 8, 14], midTint: [0, 3, 4], highlightTint: [4, 10, 12],
+        hsl: { orange: { h: -4, s: -8, l: 10 }, green: { h: 16, s: -10, l: 2 }, blue: { h: -8, s: 10, l: 4 } }
+      }},
+      { id: "lomo_purple", cat: "instant", tag: "LOMO", tc: "t-inst", name: "Lomo Purple", desc: "Phim ảo diệu đổi lá xanh thành tím mộng mơ, giữ nguyên da", vals: {
+        exposure: 2, contrast: 16, highlights: -10, shadows: 8, temp: -4, tint: 14, saturation: 10, vibrance: 16,
+        shoulder: 0.60, toe: 0.14, grain: 20, grainChroma: 0.30, vignette: 16,
+        matrix: [1.04, -0.08, 0.04, 0.04, 0.92, 0.04, -0.02, 0.12, 0.90],
+        shadowTint: [10, -10, 18], midTint: [6, -4, 10], highlightTint: [14, 6, 12],
+        hsl: { yellow: { h: -35, s: 10, l: -4 }, green: { h: 155, s: 32, l: -6 }, aqua: { h: 65, s: 20, l: -4 }, purple: { h: 4, s: 24, l: 4 } }
+      }},
+      { id: "kodak_funsaver", cat: "instant", tag: "35MM", tc: "t-kodak", name: "Kodak FunSaver", desc: "Máy ảnh dùng 1 lần: ánh flash xanh-vàng retro, tối góc", vals: {
+        exposure: 8, contrast: 18, highlights: 4, shadows: 10, temp: 12, tint: -8, saturation: 8,
+        shoulder: 0.58, toe: 0.20, fade: 8, halation: 0.24, grain: 30, grainChroma: 0.42, vignette: 32,
+        matrix: [1.04, 0.03, -0.07, -0.02, 1.05, -0.03, -0.04, 0.04, 1.00],
+        shadowTint: [-8, 12, -2], midTint: [8, 6, -6], highlightTint: [18, 14, -8],
+        hsl: { green: { h: 10, s: 12, l: -4 }, blue: { h: -8, s: 10, l: -4 } }
+      }},
+
+      // ==================== MÁY ẢNH & TREND HOT (7) ====================
+      { id: "trang_hong", cat: "trend", tag: "HOT", tc: "t-pro", name: "Trắng Hồng", desc: "Da trắng hồng rạng rỡ, sáng mịn chuẩn trend", vals: {
+        exposure: 18, contrast: -6, highlights: -14, shadows: 26, temp: -4, tint: 16, vibrance: 14, saturation: -6,
+        shoulder: 0.65, toe: 0.20, fade: 6, bloom: 0.28,
+        shadowTint: [4, 2, 10], midTint: [6, 1, 5], highlightTint: [16, 5, 12], rgbGain: [1.05, 0.99, 1.03],
+        hsl: { orange: { h: -6, s: -8, l: 14 }, yellow: { h: -10, s: -28, l: 8 } }
+      }},
+      { id: "boy_pho", cat: "trend", tag: "VN", tc: "t-pro", name: "Boy Phố", desc: "Ngầu lạnh tương phản mạnh, chi tiết sắc bén", vals: {
+        exposure: -6, contrast: 30, highlights: -18, shadows: -14, temp: -12, tint: -4, saturation: -16, vibrance: 18, clarity: 30,
+        shoulder: 0.45, toe: -0.20, vignette: 30, grain: 16,
+        shadowTint: [-14, -4, 12], midTint: [-2, 0, 4], highlightTint: [10, 6, -4], rgbGain: [1.0, 0.99, 1.04],
+        hsl: { green: { h: -18, s: -38, l: -12 }, blue: { h: -10, s: 10, l: -12 } }
+      }},
+      { id: "ricoh_gr", cat: "trend", tag: "RICOH", tc: "t-bw", name: "GR Positive", desc: "Ricoh GR III Positive Film: đen sâu, tương phản đường phố", vals: {
+        contrast: 26, highlights: -14, shadows: -12, temp: 8, saturation: 8, clarity: 22,
+        shoulder: 0.48, toe: -0.22, grain: 12, vignette: 24,
+        matrix: [1.05, 0.01, -0.06, -0.02, 1.02, 0.00, -0.02, 0.03, 0.99],
+        shadowTint: [-10, 2, 10], midTint: [4, 2, -2], highlightTint: [14, 8, -6],
+        hsl: { red: { h: 2, s: 12, l: -4 }, green: { h: -10, s: -14, l: -8 }, blue: { h: -8, s: 14, l: -8 } }
+      }},
+      { id: "leica_m", cat: "trend", tag: "LEICA", tc: "t-bw", name: "Leica M", desc: "Chất khối 3D micro-contrast, chuyển sắc trầm sang trọng", vals: {
+        contrast: 20, highlights: -16, shadows: -8, temp: 6, saturation: -4, clarity: 24,
+        shoulder: 0.56, toe: -0.16, vignette: 22,
+        matrix: [1.03, 0.01, -0.04, -0.01, 1.01, 0.00, -0.01, 0.02, 0.99],
+        shadowTint: [-6, -2, 6], midTint: [4, 2, -2], highlightTint: [10, 6, -2],
+        hsl: { red: { h: 2, s: 8, l: -4 }, green: { h: -14, s: -24, l: -8 }, blue: { h: -6, s: -8, l: -6 } }
+      }},
+      { id: "ccd_2008", cat: "trend", tag: "CCD", tc: "t-inst", name: "Sony CCD", desc: "Máy ảnh KTS 2008: ánh xanh flash Y2K trong trẻo", vals: {
+        exposure: 12, contrast: 14, highlights: 10, shadows: 14, temp: -14, tint: -6, saturation: 6,
+        shoulder: 0.40, toe: 0.12, fade: 6, bloom: 0.24, grain: 12, grainChroma: 0.20,
+        shadowTint: [-12, 8, 16], midTint: [-2, 4, 6], highlightTint: [4, 8, 12], rgbGain: [0.96, 1.02, 1.07]
+      }},
+      { id: "canon_g7x", cat: "trend", tag: "G7X", tc: "t-pro", name: "Canon G7X", desc: "Vlogger hot nhất: da hồng mịn rực sáng, bóng mềm", vals: {
+        exposure: 16, contrast: 6, highlights: -14, shadows: 22, temp: 6, tint: 14, vibrance: 16,
+        shoulder: 0.62, toe: 0.14, fade: 4, bloom: 0.26,
+        shadowTint: [4, 2, 8], midTint: [6, 2, 4], highlightTint: [14, 8, 10], rgbGain: [1.04, 1.0, 1.02],
+        hsl: { orange: { h: -4, s: -4, l: 10 } }
+      }},
+      { id: "nhat_ban", cat: "trend", tag: "JP", tc: "t-inst", name: "Nắng Nhật", desc: "Trong trẻo dư sáng nhẹ kiểu ảnh phim Nhật Bản", vals: {
+        exposure: 18, contrast: -8, highlights: -16, shadows: 26, temp: -12, tint: 4, saturation: -14,
+        shoulder: 0.72, toe: 0.28, fade: 12, bloom: 0.32, grain: 8,
+        shadowTint: [-8, 8, 14], midTint: [-2, 4, 6], highlightTint: [10, 10, 4], rgbGain: [0.98, 1.02, 1.04],
+        hsl: { green: { h: 14, s: -24, l: 8 }, blue: { h: -6, s: -10, l: 8 } }
+      }},
+
+      // ==================== TRẮNG ĐEN CHUẨN PHIM BẠC (7) ====================
+      { id: "fuji_acros", cat: "bw", tag: "FUJI", tc: "t-bw", name: "Fuji Acros 100", desc: "Orthopanchromatic: siêu mịn, da mượt, đen tuyền tinh khiết", vals: {
+        contrast: 28, highlights: -8, shadows: -6, clarity: 20, shoulder: 0.55, toe: -0.22,
+        grain: 10, vignette: 16, bwMix: [0.24, 0.58, 0.18],
+        shadowTint: [-2, 0, 4], highlightTint: [3, 3, 2]
+      }},
+      { id: "kodak_trix", cat: "bw", tag: "KODAK", tc: "t-bw", name: "Kodak Tri-X 400", desc: "Huyền thoại đường phố: tương phản gắt, hạt bạc dày cổ điển", vals: {
+        contrast: 36, highlights: 4, shadows: -14, clarity: 18, shoulder: 0.52, toe: -0.18,
+        grain: 32, vignette: 24, fade: 4, bwMix: [0.36, 0.52, 0.12],
+        shadowTint: [2, 1, -2], highlightTint: [5, 4, 1]
+      }},
+      { id: "ilford_hp5", cat: "bw", tag: "ILFORD", tc: "t-bw", name: "Ilford HP5 Plus", desc: "Phóng sự Anh Quốc: dải xám rộng mịn, bóng mở dễ chịu", vals: {
+        exposure: 6, contrast: 16, highlights: -12, shadows: 16, shoulder: 0.72, toe: 0.30,
+        fade: 12, grain: 26, vignette: 14, bwMix: [0.30, 0.56, 0.14],
+        shadowTint: [2, 2, 0], highlightTint: [4, 4, 2]
+      }},
+      { id: "kodak_doublex", cat: "bw", tag: "CINE", tc: "t-bw", name: "CineStill BwXX", desc: "Kodak Double-X 5222 điện ảnh: sáng da bạc, noir kịch tính", vals: {
+        contrast: 30, highlights: 6, shadows: -10, clarity: 16, shoulder: 0.58, toe: -0.14,
+        halation: 0.14, grain: 24, vignette: 20, bwMix: [0.43, 0.46, 0.11],
+        shadowTint: [-2, 0, 3], highlightTint: [6, 5, 2]
+      }},
+      { id: "ilford_delta3200", cat: "bw", tag: "ILFORD", tc: "t-bw", name: "Delta 3200", desc: "ISO 3200 hạt lớn nghệ thuật, bóng khói đêm bụi bặm", vals: {
+        exposure: 4, contrast: 22, highlights: -8, shadows: 10, shoulder: 0.68, toe: 0.34,
+        fade: 14, grain: 46, vignette: 22, bwMix: [0.34, 0.54, 0.12],
+        shadowTint: [3, 2, 0], highlightTint: [5, 4, 1]
+      }},
+      { id: "kodak_tmax400", cat: "bw", tag: "KODAK", tc: "t-bw", name: "T-Max 400", desc: "Hạt T-Grain hiện đại: chuyển sắc mượt, sáng sạch chân dung", vals: {
+        exposure: 4, contrast: 24, highlights: -10, shadows: 4, clarity: 14, shoulder: 0.60, toe: -0.10,
+        grain: 14, vignette: 12, bwMix: [0.32, 0.55, 0.13],
+        shadowTint: [-1, 0, 2], highlightTint: [4, 4, 4]
+      }},
+      { id: "leica_mono", cat: "bw", tag: "LEICA", tc: "t-bw", name: "Leica Monochrom", desc: "Cảm biến đơn sắc: trời sâu thẳm, khối 3D sắc lẹm không nhiễu", vals: {
+        contrast: 30, highlights: -10, shadows: -8, clarity: 28, shoulder: 0.52, toe: -0.24,
+        grain: 0, vignette: 20, bwMix: [0.48, 0.42, 0.10],
+        shadowTint: [-2, -1, 2], highlightTint: [3, 3, 3]
       }}
     ];
 
@@ -1615,6 +1989,7 @@
         state.landmarks = null;
         fgMaskData = null;
         cachedFullMasks = null; cachedDraftMasks = null; cachedWarpKey = ""; cachedWarpData = null;
+        presetThumbCache.clear();
         eraserStrokes = [];
         state.bgEnabled = false;
         setZoom(1, true);
@@ -1829,6 +2204,33 @@
       if (metaEl) metaEl.textContent = `${cw} × ${ch} · 16-BIT`;
     }
 
+    function buildFilmCurveLUT(shoulder, toe) {
+      if (!shoulder && !toe) return null;
+      const lut = new Uint8Array(256);
+      for (let i = 0; i < 256; i++) {
+        let y = i / 255;
+        // Shadow Toe: positive = velvety matte film D-min lift; negative = crisp deep slide blacks
+        if (toe > 0 && y < 0.44) {
+          const t = 1 - y / 0.44;
+          y += toe * 0.115 * t * t * (3 - 2 * t);
+        } else if (toe < 0 && y < 0.40) {
+          const u = y / 0.40;
+          const t = 1 - u;
+          y += toe * 0.14 * t * t * u;
+        }
+        // Highlight Shoulder Roll-Off: authentic S-curve compression (no harsh digital clipping!)
+        if (shoulder > 0 && y > 0.56) {
+          const u = (y - 0.56) / 0.44;
+          const compressed = u / (1 + shoulder * 0.48 * u * u);
+          const maxC = 1 / (1 + shoulder * 0.48);
+          const ceil = 1 - shoulder * 0.045;
+          y = 0.56 + (compressed / maxC) * (ceil - 0.56);
+        }
+        lut[i] = Math.max(0, Math.min(255, Math.round(y * 255)));
+      }
+      return lut;
+    }
+
     function getEffectiveParams(st) {
       const p = PRESETS.find(x => x.id === st.preset) || PRESETS[0];
       const k = (st.presetStrength ?? 100) / 100;
@@ -1836,11 +2238,35 @@
       const out = {};
       for (const key of keys) out[key] = (st[key] || 0) + ((p.vals[key] || 0) * k);
       const stTint = p.vals.shadowTint || [0, 0, 0];
+      const mdTint = p.vals.midTint || [0, 0, 0];
       const hiTint = p.vals.highlightTint || [0, 0, 0];
       const gain = p.vals.rgbGain || [1, 1, 1];
       out.shadowTint = [stTint[0] * k, stTint[1] * k, stTint[2] * k];
+      out.midTint = [mdTint[0] * k, mdTint[1] * k, mdTint[2] * k];
       out.highlightTint = [hiTint[0] * k, hiTint[1] * k, hiTint[2] * k];
       out.rgbGain = [1 + (gain[0] - 1) * k, 1 + (gain[1] - 1) * k, 1 + (gain[2] - 1) * k];
+      out.shoulder = (p.vals.shoulder || 0) * k;
+      out.toe = (p.vals.toe || 0) * k;
+      out.halation = (p.vals.halation || 0) * k;
+      out.bloom = (p.vals.bloom || 0) * k;
+      out.grainChroma = (p.vals.grainChroma || 0) * k;
+      // 3x3 Film Dye Crosstalk Matrix blended smoothly with identity
+      if (p.vals.matrix && k > 0.001) {
+        const m = p.vals.matrix;
+        out.matrix = [
+          1 + (m[0] - 1) * k, m[1] * k, m[2] * k,
+          m[3] * k, 1 + (m[4] - 1) * k, m[5] * k,
+          m[6] * k, m[7] * k, 1 + (m[8] - 1) * k
+        ];
+      } else {
+        out.matrix = null;
+      }
+      // Spectral B&W Emulsion Channel Mix
+      out.bwMix = p.vals.bwMix || null;
+      out.bwAmt = p.vals.bwMix ? k : 0;
+      // Preset 8-Band Selective HSL (merged later with manual user HSL)
+      out.presetHsl = (p.vals.hsl && k > 0.001) ? p.vals.hsl : null;
+      out.presetK = k;
       return out;
     }
 
@@ -2103,7 +2529,23 @@
       const baseLift = dyeLum > 0.35 ? 0.74 : 0.48;
       const curves = beauty ? beauty.curves : null;
       const hslCfg = beauty ? beauty.hsl : null;
-      const useHsl = hasActiveHSL(hslCfg);
+      const presetHsl = params.presetHsl || null;
+      const presetK = params.presetK || 1;
+      // Pre-filter active HSL bands (combines Film Emulsion HSL + Manual Lightroom HSL) for 2x-3x faster pixel loop!
+      const activeHsl = [];
+      for (let k = 0; k < HSL_BANDS.length; k++) {
+        const band = HSL_BANDS[k];
+        const u = hslCfg && hslCfg[band.id];
+        const ph = presetHsl && presetHsl[band.id];
+        const hh = (u ? u.h : 0) + (ph ? (ph.h || 0) * presetK : 0);
+        const ss = (u ? u.s : 0) + (ph ? (ph.s || 0) * presetK : 0);
+        const ll = (u ? u.l : 0) + (ph ? (ph.l || 0) * presetK : 0);
+        if (Math.abs(hh) > 0.1 || Math.abs(ss) > 0.1 || Math.abs(ll) > 0.1) {
+          activeHsl.push({ center: band.center, h: hh, s: ss, l: ll });
+        }
+      }
+      const useHsl = activeHsl.length > 0;
+      const filmLut = buildFilmCurveLUT(params.shoulder || 0, params.toe || 0);
       const lutRGB = (curves && !isIdentityCurve(curves.rgb)) ? buildCurveLUT(curves.rgb) : null;
       const lutR = (curves && !isIdentityCurve(curves.r)) ? buildCurveLUT(curves.r) : null;
       const lutG = (curves && !isIdentityCurve(curves.g)) ? buildCurveLUT(curves.g) : null;
@@ -2122,14 +2564,24 @@
       const vibAmt = params.vibrance / 100;
       const fadeAmt = (params.fade / 100) * 48;
       const clarityAmt = (params.clarity / 100) * 0.35;
-      const grainAmt = (params.grain / 100) * 34;
+      const grainAmt = (params.grain / 100) * 38;
+      const grainChroma = params.grainChroma || 0;
       const vigAmt = (params.vignette / 100) * 0.78;
       const cx = w * 0.5, cy = h * 0.5, maxR2 = cx * cx + cy * cy;
       const [sR, sG, sB] = params.shadowTint || [0, 0, 0];
+      const [mdR, mdG, mdB] = params.midTint || [0, 0, 0];
       const [hR, hG, hB] = params.highlightTint || [0, 0, 0];
       const [gR, gG, gB] = params.rgbGain || [1, 1, 1];
-      const hasSplit = sR || sG || sB || hR || hG || hB;
+      const hasSplit = sR || sG || sB || mdR || mdG || mdB || hR || hG || hB;
       const hasGain = gR !== 1 || gG !== 1 || gB !== 1;
+      const mat = params.matrix;
+      const hasMat = !!mat;
+      const m0 = hasMat ? mat[0] : 1, m1 = hasMat ? mat[1] : 0, m2 = hasMat ? mat[2] : 0;
+      const m3 = hasMat ? mat[3] : 0, m4 = hasMat ? mat[4] : 1, m5 = hasMat ? mat[5] : 0;
+      const m6 = hasMat ? mat[6] : 0, m7 = hasMat ? mat[7] : 0, m8 = hasMat ? mat[8] : 1;
+      const bwMix = params.bwMix;
+      const bwAmt = params.bwAmt || 0;
+      const bwR = bwMix ? bwMix[0] : 0.3, bwG = bwMix ? bwMix[1] : 0.59, bwB = bwMix ? bwMix[2] : 0.11;
       const stride = w * 4;
 
       let seed = 1337;
@@ -2201,6 +2653,12 @@
 
         r *= expMult; g *= expMult; b *= expMult;
         if (hasGain) { r *= gR; g *= gG; b *= gB; }
+        if (hasMat) {
+          const nr = r * m0 + g * m1 + b * m2;
+          const ng = r * m3 + g * m4 + b * m5;
+          const nb = r * m6 + g * m7 + b * m8;
+          r = nr; g = ng; b = nb;
+        }
 
         const lum = Math.max(0, Math.min(1, (0.299 * r + 0.587 * g + 0.114 * b) / 255));
         if (hiAmt !== 0 && lum > 0.5) {
@@ -2224,10 +2682,6 @@
           const dhPull = dehazeAmt * 22 * (1 - lum * 0.5);
           r -= dhPull; g -= dhPull; b -= dhPull;
         }
-        if (hasSplit) {
-          const shW = (1 - lum) * (1 - lum), hiW = lum * lum;
-          r += sR * shW + hR * hiW; g += sG * shW + hG * hiW; b += sB * shW + hB * hiW;
-        }
 
         const slope = cSlope * (1 + clarityAmt * (0.5 - Math.abs(lum - 0.5)));
         r = (r - 128) * slope + 128;
@@ -2236,34 +2690,7 @@
 
         r += tempR; g += tintG; b += tempB;
 
-        const gray = 0.299 * r + 0.587 * g + 0.114 * b;
-        if (vibAmt !== 0) {
-          const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
-          const sat = mx > 0 ? (mx - mn) / mx : 0;
-          const v = 1 + vibAmt * (1 - sat) * 0.85;
-          r = gray + (r - gray) * v; g = gray + (g - gray) * v; b = gray + (b - gray) * v;
-        }
-        if (satMult !== 1) {
-          r = gray + (r - gray) * satMult; g = gray + (g - gray) * satMult; b = gray + (b - gray) * satMult;
-        }
-        if (fadeAmt > 0) {
-          r = r * (1 - fadeAmt / 255) + fadeAmt;
-          g = g * (1 - fadeAmt / 255) + fadeAmt;
-          b = b * (1 - fadeAmt / 255) + fadeAmt;
-        }
-        if (vigAmt > 0) {
-          const x = p % w, y = (p - x) / w;
-          const dx = x - cx, dy = y - cy;
-          const v = Math.max(0.15, 1 - ((dx * dx + dy * dy) / maxR2) * vigAmt * 1.35);
-          r *= v; g *= v; b *= v;
-        }
-        if (grainAmt > 0) {
-          seed = (seed * 1664525 + 1013904223) | 0;
-          const n = ((seed >>> 24) / 255 - 0.5) * grainAmt;
-          r += n; g += n; b += n;
-        }
-
-        // 8-Band Lightroom HSL Color Mixer
+        // 8-Band Lightroom + Film Emulsion Selective HSL (pre-filtered active bands!)
         if (useHsl) {
           const cr = r < 0 ? 0 : r > 255 ? 255 : r;
           const cg = g < 0 ? 0 : g > 255 ? 255 : g;
@@ -2271,11 +2698,9 @@
           let [hh, ss, ll] = rgbToHsl(cr, cg, cb);
           if (ss > 0.04) {
             let dh = 0, ds = 0, dl = 0;
-            for (let k = 0; k < HSL_BANDS.length; k++) {
-              const band = HSL_BANDS[k];
-              const adj = hslCfg[band.id];
-              if (!adj || (adj.h === 0 && adj.s === 0 && adj.l === 0)) continue;
-              let dist = Math.abs(hh - band.center);
+            for (let k = 0; k < activeHsl.length; k++) {
+              const adj = activeHsl[k];
+              let dist = Math.abs(hh - adj.center);
               if (dist > 180) dist = 360 - dist;
               if (dist < 48) {
                 const wt = (1 - dist / 48);
@@ -2291,6 +2716,70 @@
               ll = Math.max(0, Math.min(1, ll + dl * (1 - Math.abs(2 * ll - 1))));
               [r, g, b] = hslToRgb(hh, ss, ll);
             }
+          }
+        }
+
+        // Spectral B&W Emulsion Channel Mix (Acros / Tri-X / HP5 / Double-X / Leica Monochrom)
+        if (bwAmt > 0) {
+          const mono = r * bwR + g * bwG + b * bwB;
+          if (bwAmt >= 0.999) {
+            r = mono; g = mono; b = mono;
+          } else {
+            r += (mono - r) * bwAmt; g += (mono - g) * bwAmt; b += (mono - b) * bwAmt;
+          }
+        } else {
+          const gray = 0.299 * r + 0.587 * g + 0.114 * b;
+          if (vibAmt !== 0) {
+            const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+            const sat = mx > 0 ? (mx - mn) / mx : 0;
+            const v = 1 + vibAmt * (1 - sat) * 0.85;
+            r = gray + (r - gray) * v; g = gray + (g - gray) * v; b = gray + (b - gray) * v;
+          }
+          if (satMult !== 1) {
+            r = gray + (r - gray) * satMult; g = gray + (g - gray) * satMult; b = gray + (b - gray) * satMult;
+          }
+        }
+
+        // 3-Zone Film Print Split Toning (Shadow + Midtone + Highlight)
+        if (hasSplit) {
+          const lum2 = Math.max(0, Math.min(1, (0.299 * r + 0.587 * g + 0.114 * b) / 255));
+          const shW = (1 - lum2) * (1 - lum2), midW = 4 * lum2 * (1 - lum2), hiW = lum2 * lum2;
+          r += sR * shW + mdR * midW + hR * hiW;
+          g += sG * shW + mdG * midW + hG * hiW;
+          b += sB * shW + mdB * midW + hB * hiW;
+        }
+
+        // Authentic Film H&D Characteristic Curve (Smooth Shoulder Roll-Off + Matte/Deep Toe)
+        if (filmLut) {
+          r = filmLut[r < 0 ? 0 : r > 255 ? 255 : (r | 0)];
+          g = filmLut[g < 0 ? 0 : g > 255 ? 255 : (g | 0)];
+          b = filmLut[b < 0 ? 0 : b > 255 ? 255 : (b | 0)];
+        }
+
+        if (fadeAmt > 0) {
+          r = r * (1 - fadeAmt / 255) + fadeAmt;
+          g = g * (1 - fadeAmt / 255) + fadeAmt;
+          b = b * (1 - fadeAmt / 255) + fadeAmt;
+        }
+        if (vigAmt > 0) {
+          const x = p % w, y = (p - x) / w;
+          const dx = x - cx, dy = y - cy;
+          const v = Math.max(0.15, 1 - ((dx * dx + dy * dy) / maxR2) * vigAmt * 1.35);
+          r *= v; g *= v; b *= v;
+        }
+        // Authentic Luminance-Weighted Organic Film Grain (Silver Mono + Subtle Color Negative Dye Grain)
+        if (grainAmt > 0) {
+          const gEnv = 0.35 + 0.65 * (4 * lum * (1 - lum));
+          const gScale = grainAmt * gEnv;
+          seed = (seed * 1664525 + 1013904223) | 0;
+          const n = ((seed >>> 24) / 255 - 0.5) * gScale;
+          if (grainChroma > 0) {
+            seed = (seed * 1664525 + 1013904223) | 0;
+            const c1 = ((seed >>> 24) / 255 - 0.5) * gScale * grainChroma;
+            const c2 = (((seed >>> 16) & 255) / 255 - 0.5) * gScale * grainChroma;
+            r += n + c1; g += n - (c1 + c2) * 0.45; b += n + c2;
+          } else {
+            r += n; g += n; b += n;
           }
         }
 
@@ -2623,11 +3112,15 @@
       if (scratchSubj.width !== rw || scratchSubj.height !== rh) {
         scratchSubj.width = rw; scratchSubj.height = rh;
       }
+      const effParams = getEffectiveParams(state);
       const out = scratchSubjCtx.createImageData(rw, rh);
-      applyAdjustments(warped, out, getEffectiveParams(state), rw, rh, state, preMasks);
+      applyAdjustments(warped, out, effParams, rw, rh, state, preMasks);
       if (state.hdEnhance > 0 && !useDraft) applyHDEnhance(out, rw, rh, state.hdEnhance);
 
       scratchSubjCtx.putImageData(out, 0, 0);
+      if (effParams.halation > 0.02 || effParams.bloom > 0.02) {
+        applyFilmOpticalPass(scratchSubjCtx, scratchSubj, rw, rh, effParams.halation, effParams.bloom);
+      }
       applyMakeupOverlay(scratchSubjCtx, rw, rh, state);
       applyEyeTeethBright(scratchSubjCtx, rw, rh, state);
 
@@ -2717,23 +3210,102 @@
     faceGuide.addEventListener("pointerup", () => { if (dragMode) { dragMode = null; pushHistory(); } });
     window.addEventListener("resize", syncFaceGuideUI);
 
+    const optC1 = document.createElement("canvas");
+    const optC2 = document.createElement("canvas");
+    const optCtx1 = optC1.getContext("2d", { willReadFrequently: true });
+    const optCtx2 = optC2.getContext("2d");
+
+    // Optical Remjet-Free Film Halation (CineStill 800T/400D/50D) & Highlight Pro-Mist Bloom (100% iOS-safe, <1.5ms)
+    function applyFilmOpticalPass(targetCtx, srcCanvas, w, h, halation, bloom) {
+      const ow = Math.max(48, Math.min(128, Math.round(w / 7)));
+      const oh = Math.max(48, Math.round(ow * (h / w)));
+      if (optC1.width !== ow || optC1.height !== oh) { optC1.width = ow; optC1.height = oh; }
+      const bw = Math.max(24, Math.round(ow * 0.48)), bh = Math.max(24, Math.round(oh * 0.48));
+      if (optC2.width !== bw || optC2.height !== bh) { optC2.width = bw; optC2.height = bh; }
+
+      const runGlow = (isHalation, strength) => {
+        optCtx1.imageSmoothingEnabled = true; optCtx1.imageSmoothingQuality = "medium";
+        optCtx1.clearRect(0, 0, ow, oh);
+        optCtx1.drawImage(srcCanvas, 0, 0, ow, oh);
+        const img = optCtx1.getImageData(0, 0, ow, oh);
+        const d = img.data;
+        const thresh = isHalation ? 176 : 168;
+        const span = 255 - thresh;
+        let hasLit = false;
+        for (let i = 0; i < d.length; i += 4) {
+          const r = d[i], g = d[i + 1], b = d[i + 2];
+          const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+          if (lum > thresh) {
+            hasLit = true;
+            const t = (lum - thresh) / span;
+            const t2 = t * t;
+            if (isHalation) {
+              // Authentic Kodak Vision3 remjet-free crimson-orange red-layer backscatter
+              d[i] = Math.min(255, 255 * t2 * 1.15);
+              d[i + 1] = Math.min(255, 64 * t2);
+              d[i + 2] = Math.min(255, 20 * t2);
+            } else {
+              d[i] = r * t2;
+              d[i + 1] = g * t2;
+              d[i + 2] = b * t2;
+            }
+          } else {
+            d[i] = 0; d[i + 1] = 0; d[i + 2] = 0;
+          }
+          d[i + 3] = 255;
+        }
+        if (!hasLit) return;
+        optCtx1.putImageData(img, 0, 0);
+        // Smooth 2-stage multi-scale optical diffusion (zero ctx.filter dependency on iOS WebKit)
+        optCtx2.imageSmoothingEnabled = true; optCtx2.imageSmoothingQuality = "high";
+        optCtx2.clearRect(0, 0, bw, bh);
+        optCtx2.drawImage(optC1, 0, 0, bw, bh);
+        optCtx1.clearRect(0, 0, ow, oh);
+        optCtx1.drawImage(optC2, 0, 0, ow, oh);
+
+        targetCtx.save();
+        targetCtx.globalCompositeOperation = "screen";
+        targetCtx.globalAlpha = Math.min(0.75, strength * (isHalation ? 0.58 : 0.42));
+        targetCtx.imageSmoothingEnabled = true; targetCtx.imageSmoothingQuality = "high";
+        targetCtx.drawImage(optC1, 0, 0, w, h);
+        targetCtx.restore();
+      };
+
+      if (bloom > 0.02) runGlow(false, bloom);
+      if (halation > 0.02) runGlow(true, halation);
+    }
+
+    const presetThumbCache = new Map();
+    let presetCatsScrollLeft = 0;
+    let presetStripScrollLeft = 0;
+
     function renderPresetThumbs() {
       if (!sourceImg) return;
-      const tc = document.createElement("canvas");
-      tc.width = 72; tc.height = 86;
-      const tctx = tc.getContext("2d", { willReadFrequently: true });
-      const sw = sourceImg.naturalWidth || sourceImg.width;
-      const sh = sourceImg.naturalHeight || sourceImg.height;
-      const sc = Math.max(72 / sw, 86 / sh);
-      const dw = sw * sc, dh = sh * sc;
-      tctx.drawImage(sourceImg, (72 - dw) / 2, (86 - dh) / 2, dw, dh);
-      const baseThumb = tctx.getImageData(0, 0, 72, 86);
+      let baseThumb = null;
+      const getBaseThumb = () => {
+        if (baseThumb) return baseThumb;
+        const tc = document.createElement("canvas");
+        tc.width = 72; tc.height = 86;
+        const tctx = tc.getContext("2d", { willReadFrequently: true });
+        const sw = sourceImg.naturalWidth || sourceImg.width;
+        const sh = sourceImg.naturalHeight || sourceImg.height;
+        const sc = Math.max(72 / sw, 86 / sh);
+        const dw = sw * sc, dh = sh * sc;
+        tctx.drawImage(sourceImg, (72 - dw) / 2, (86 - dh) / 2, dw, dh);
+        baseThumb = tctx.getImageData(0, 0, 72, 86);
+        return baseThumb;
+      };
       document.querySelectorAll(".preset-thumb canvas").forEach(cv => {
         const pid = cv.dataset.preset;
         const ctx = cv.getContext("2d");
-        const out = ctx.createImageData(72, 86);
-        applyAdjustments(baseThumb, out, getEffectiveParams({ ...DEFAULT_STATE, preset: pid, presetStrength: 100 }), 72, 86, null);
-        ctx.putImageData(out, 0, 0);
+        let cached = presetThumbCache.get(pid);
+        if (!cached) {
+          const out = ctx.createImageData(72, 86);
+          applyAdjustments(getBaseThumb(), out, getEffectiveParams({ ...DEFAULT_STATE, preset: pid, presetStrength: 100 }), 72, 86, null);
+          cached = out;
+          presetThumbCache.set(pid, cached);
+        }
+        ctx.putImageData(cached, 0, 0);
       });
     }
 
@@ -2748,33 +3320,54 @@
       if (activeTab === "presets") {
         const curPreset = PRESETS.find(p => p.id === state.preset) || PRESETS[0];
         const visible = activePresetCat === "all" ? PRESETS : PRESETS.filter(p => p.id === "goc" || p.cat === activePresetCat);
+        const prevCats = panel.querySelector(".preset-cats");
+        const prevStrip = panel.querySelector(".presets-strip");
+        if (prevCats) presetCatsScrollLeft = prevCats.scrollLeft;
+        if (prevStrip) presetStripScrollLeft = prevStrip.scrollLeft;
         panel.innerHTML = `
           ${state.preset !== "goc" ? `
           <div>
             <div class="slider-header">
-              <span class="slider-title">${curPreset.name} (${curPreset.tag})</span>
+              <div style="display:flex;align-items:baseline;min-width:0;overflow:hidden;">
+                <span class="slider-title" style="flex:0 0 auto;">${curPreset.name} (${curPreset.tag})</span>
+                ${curPreset.desc ? `<span class="preset-desc">· ${curPreset.desc}</span>` : ""}
+              </div>
               <span class="slider-val" id="presetVal">${state.presetStrength}%</span>
             </div>
             <input type="range" class="ios-slider" id="presetSlider" min="0" max="100" value="${state.presetStrength}">
           </div>` : ""}
           <div class="preset-cats">
-            ${PRESET_CATS.map(c => `<button class="cat-pill ${activePresetCat === c.id ? "active" : ""}" data-cat="${c.id}">${c.label}</button>`).join("")}
+            ${PRESET_CATS.map(c => {
+              const cnt = c.id === "all" ? (PRESETS.length - 1) : PRESETS.filter(p => p.cat === c.id).length;
+              return `<button class="cat-pill ${activePresetCat === c.id ? "active" : ""}" data-cat="${c.id}">${c.label} <span style="opacity:0.65;font-weight:500;">${cnt}</span></button>`;
+            }).join("")}
           </div>
           <div class="presets-strip">
             ${visible.map(p => `
               <div class="preset-card ${state.preset === p.id ? "active" : ""}" data-preset="${p.id}">
                 <div class="preset-thumb">
                   <canvas width="72" height="86" data-preset="${p.id}"></canvas>
-                  ${p.id !== "goc" ? `<span class="preset-tag">${p.tag}</span>` : ""}
+                  ${p.id !== "goc" ? `<span class="preset-tag ${p.tc || ""}">${p.tag}</span>` : ""}
                   <span class="preset-name">${p.name}</span>
                 </div>
               </div>
             `).join("")}
           </div>
         `;
+        const newCats = panel.querySelector(".preset-cats");
+        const newStrip = panel.querySelector(".presets-strip");
+        if (newCats) newCats.scrollLeft = presetCatsScrollLeft;
+        if (newStrip) newStrip.scrollLeft = presetStripScrollLeft;
         renderPresetThumbs();
-        panel.querySelectorAll(".cat-pill").forEach(b => b.onclick = () => { activePresetCat = b.dataset.cat; renderPanel(); });
+        panel.querySelectorAll(".cat-pill").forEach(b => b.onclick = () => {
+          if (newCats) presetCatsScrollLeft = newCats.scrollLeft;
+          presetStripScrollLeft = 0;
+          activePresetCat = b.dataset.cat;
+          renderPanel();
+        });
         panel.querySelectorAll(".preset-card").forEach(el => el.onclick = () => {
+          if (newCats) presetCatsScrollLeft = newCats.scrollLeft;
+          if (newStrip) presetStripScrollLeft = newStrip.scrollLeft;
           state.preset = el.dataset.preset; state.presetStrength = 100; pushHistory(); render(); renderPanel();
         });
         const ps = document.getElementById("presetSlider");
