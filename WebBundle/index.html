@@ -46,56 +46,68 @@
       background: var(--bg);
     }
 
-    /* TOP BAR — Pro Studio Minimalist (Darkroom / Lightroom Mobile style) */
+    /* TOP BAR — Luxury Minimalist Studio (Darkroom / Halide / Lightroom Mobile) */
     .topbar {
-      flex: 0 0 46px;
+      flex: 0 0 48px;
       display: flex; align-items: center; justify-content: space-between;
-      padding: 0 10px;
-      background: rgba(12,12,15,0.92);
-      backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
-      border-bottom: 0.5px solid var(--border);
+      padding: 0 12px;
+      background: #08080a;
+      border-bottom: 0.5px solid rgba(255,255,255,0.07);
       z-index: 5;
     }
-    .top-group { display: flex; align-items: center; gap: 4px; }
+    .top-group { display: flex; align-items: center; gap: 3px; }
+    .brand-col {
+      display: flex; flex-direction: column; align-items: center; line-height: 1.1;
+    }
     .brand {
-      font-size: 13px; font-weight: 700; letter-spacing: 2.2px;
+      font-size: 12px; font-weight: 700; letter-spacing: 3px;
       text-transform: uppercase; color: var(--text);
-      display: flex; align-items: center; gap: 6px;
+      display: flex; align-items: center; gap: 5px;
     }
     .brand-pro {
-      font-size: 8.5px; font-weight: 800; letter-spacing: 0.8px;
-      padding: 2px 5px; border-radius: 4px;
-      background: linear-gradient(135deg, #f5b041, #e67e22);
-      color: #09090b;
+      font-size: 7.5px; font-weight: 700; letter-spacing: 0.9px;
+      padding: 1.5px 4.5px; border-radius: 3px;
+      border: 0.8px solid rgba(245,176,65,0.65);
+      color: var(--accent);
+      background: rgba(245,176,65,0.08);
+    }
+    .brand-meta {
+      font-size: 9px; font-weight: 500; letter-spacing: 0.5px;
+      color: var(--muted); font-variant-numeric: tabular-nums;
+      margin-top: 2px;
     }
     .icon-btn {
-      width: 32px; height: 32px; border-radius: 9px;
+      width: 30px; height: 30px; border-radius: 8px;
       border: none; background: transparent; color: var(--text-dim);
       display: inline-flex; align-items: center; justify-content: center;
       cursor: pointer; transition: background 0.15s, color 0.15s, transform 0.12s;
     }
-    .icon-btn svg { width: 17px; height: 17px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .icon-btn svg { width: 16.5px; height: 16.5px; stroke: currentColor; fill: none; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
     .icon-btn:hover { color: var(--text); }
-    .icon-btn:active { background: var(--surface-2); transform: scale(0.93); }
+    .icon-btn:active { background: var(--surface-2); transform: scale(0.92); }
     .icon-btn.active { color: var(--accent); background: var(--accent-soft); }
-    .icon-btn:disabled { opacity: 0.25; pointer-events: none; }
+    .icon-btn:disabled { opacity: 0.22; pointer-events: none; }
     .pill-btn {
-      height: 30px; padding: 0 11px; border-radius: 999px;
-      border: none; font-size: 12px; font-weight: 600; cursor: pointer;
-      display: inline-flex; align-items: center; gap: 5px;
+      height: 28px; padding: 0 11px; border-radius: 999px;
+      border: none; font-size: 11.5px; font-weight: 600; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 4px;
       transition: transform 0.12s, background 0.15s;
     }
-    .pill-btn svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .pill-btn svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
     .pill-btn:active { transform: scale(0.95); }
-    .pill-import { background: var(--surface-2); color: var(--text); border: 0.5px solid var(--border-strong); }
-    .pill-export { background: var(--text); color: #09090b; font-weight: 700; }
+    .pill-import { background: transparent; color: var(--text); padding: 0 6px; }
+    .pill-import:active { background: var(--surface-2); }
+    .pill-export {
+      background: var(--accent); color: #09090b; font-weight: 700;
+      padding: 0 13px; letter-spacing: 0.2px;
+    }
 
-    /* PHOTO STAGE — Pure OLED Black for accurate color grading */
+    /* PHOTO STAGE — Pure OLED Gallery Canvas */
     .stage {
       flex: 1 1 auto; min-height: 0;
       position: relative;
       display: flex; align-items: center; justify-content: center;
-      padding: 12px 14px;
+      padding: 8px 10px 6px;
       overflow: hidden;
       background: #000000;
     }
@@ -107,35 +119,55 @@
       will-change: transform;
       touch-action: none;
     }
+    canvas#preview {
+      max-width: 100%; max-height: 100%;
+      border-radius: 4px;
+      box-shadow: 0 0 0 0.5px rgba(255,255,255,0.08), 0 16px 48px rgba(0,0,0,0.9);
+      display: block;
+      touch-action: none;
+    }
+
+    /* Unified Micro Studio HUD Strip (sits cleanly between photo and drawer — ZERO photo overlap!) */
+    .hud-strip {
+      flex: 0 0 34px;
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 12px;
+      background: #08080a;
+      border-top: 0.5px solid rgba(255,255,255,0.06);
+    }
+    .hud-group { display: flex; align-items: center; gap: 6px; }
     .zoom-pill {
-      position: absolute; top: 10px; left: 10px;
       display: inline-flex; align-items: center; gap: 1px;
-      background: rgba(18,18,22,0.72); backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
-      border: 0.5px solid var(--border-strong);
-      border-radius: 999px; padding: 2px 3px;
-      z-index: 8;
+      background: var(--surface-2);
+      border: 0.5px solid var(--border);
+      border-radius: 999px; padding: 1px 3px;
     }
     .zoom-btn {
-      width: 22px; height: 22px; border-radius: 50%;
+      width: 20px; height: 20px; border-radius: 50%;
       border: none; background: transparent; color: var(--text-dim);
-      font-size: 13px; font-weight: 600; cursor: pointer;
+      font-size: 12px; font-weight: 600; cursor: pointer;
       display: inline-flex; align-items: center; justify-content: center;
     }
     .zoom-btn:active { background: rgba(255,255,255,0.12); color: var(--text); }
     .zoom-readout {
-      min-width: 36px; text-align: center;
-      font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums;
-      color: var(--text); background: none; border: none; cursor: pointer;
+      min-width: 34px; text-align: center;
+      font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums;
+      color: var(--text-dim); background: none; border: none; cursor: pointer;
       padding: 0 2px;
     }
-    canvas#preview {
-      max-width: 100%; max-height: 100%;
-      border-radius: 6px;
-      box-shadow: 0 12px 44px rgba(0,0,0,0.85);
-      display: block;
-      touch-action: none;
+    .fab {
+      height: 24px; padding: 0 9px; border-radius: 999px;
+      background: var(--surface-2);
+      border: 0.5px solid var(--border);
+      color: var(--text-dim); font-size: 10.5px; font-weight: 600;
+      display: inline-flex; align-items: center; gap: 4px; cursor: pointer;
+      transition: transform 0.12s, background 0.15s, color 0.15s;
     }
+    .fab svg { width: 12px; height: 12px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .fab-accent { color: var(--accent); border-color: rgba(245,176,65,0.28); background: rgba(245,176,65,0.08); }
+    .fab-pink { color: var(--pink); border-color: rgba(251,113,133,0.3); background: rgba(251,113,133,0.08); }
+    .fab-pink.active { background: var(--pink); color: #fff; border-color: transparent; }
+    .fab:active { transform: scale(0.94); }
     /* Draggable Face Anchor Guide */
     .face-guide {
       position: absolute;
@@ -250,21 +282,23 @@
     .reset-link:hover { color: var(--text-dim); }
     .reset-link:active { color: var(--text); background: var(--surface-2); }
 
-    /* Precision Pro Slider */
+    /* Precision Pro Ruler Slider (Apple Photos / Darkroom / Leica style) */
     input[type="range"].ios-slider {
       -webkit-appearance: none; appearance: none;
-      width: 100%; height: 24px; background: transparent; margin: 0;
+      width: 100%; height: 26px; background: transparent; margin: 0;
     }
     input[type="range"].ios-slider::-webkit-slider-runnable-track {
-      height: 3px; border-radius: 999px;
-      background: linear-gradient(90deg, #27272f, #3f3f4a, #27272f);
+      height: 10px; border-radius: 4px;
+      background:
+        repeating-linear-gradient(90deg, rgba(255,255,255,0.16) 0 1px, transparent 1px 10px) center / 100% 6px no-repeat,
+        linear-gradient(rgba(255,255,255,0.22), rgba(255,255,255,0.22)) center / 100% 1.5px no-repeat;
     }
     input[type="range"].ios-slider::-webkit-slider-thumb {
       -webkit-appearance: none; appearance: none;
-      width: 18px; height: 18px; border-radius: 50%;
-      background: #ffffff; margin-top: -7.5px;
-      box-shadow: 0 2px 8px rgba(0,0,0,0.65), 0 0 0 1px rgba(0,0,0,0.2);
-      border: 2px solid var(--accent);
+      width: 14px; height: 20px; border-radius: 5px;
+      background: #ffffff; margin-top: -5px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.75), 0 0 0 1px rgba(0,0,0,0.3);
+      border: 1.5px solid var(--accent);
     }
 
     /* Sub-tool horizontal chips — Clean Monochrome Studio Tiles */
@@ -325,38 +359,44 @@
     }
     .swatch.active { border-color: #fff; transform: scale(1.18); box-shadow: 0 0 0 2px rgba(251,113,133,0.7); }
 
-    /* Presets Strip — VSCO / Dazz Cam Pro Cards */
+    /* Presets Strip — Tall Editorial VSCO / Dazz Cam Pro Cards */
     .presets-strip {
       display: flex; gap: 8px; overflow-x: auto; padding: 2px 0;
       scrollbar-width: none;
+      -webkit-mask-image: linear-gradient(to right, #000 92%, transparent 100%);
+      mask-image: linear-gradient(to right, #000 92%, transparent 100%);
     }
     .presets-strip::-webkit-scrollbar { display: none; }
     .preset-card {
-      flex: 0 0 60px;
+      flex: 0 0 64px;
       display: flex; flex-direction: column; align-items: center; gap: 4px;
       cursor: pointer;
     }
     .preset-thumb {
-      width: 60px; height: 60px; border-radius: 10px;
+      width: 64px; height: 76px; border-radius: 9px;
       border: 1.5px solid rgba(255,255,255,0.08);
-      overflow: hidden; background: #1e1e24; position: relative;
+      overflow: hidden; background: #18181d; position: relative;
       transition: border-color 0.15s, transform 0.12s;
     }
     .preset-card:active .preset-thumb { transform: scale(0.95); }
     .preset-card.active .preset-thumb { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
     .preset-thumb canvas { width: 100%; height: 100%; object-fit: cover; display: block; }
     .preset-tag {
-      position: absolute; bottom: 0; left: 0; right: 0;
-      background: linear-gradient(transparent, rgba(0,0,0,0.82));
-      color: rgba(255,255,255,0.92);
-      font-size: 7.5px; font-weight: 700; letter-spacing: 0.6px;
-      padding: 6px 4px 2px; text-align: right;
+      position: absolute; top: 4px; left: 4px;
+      background: rgba(0,0,0,0.68); backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      color: rgba(255,255,255,0.9);
+      font-size: 7px; font-weight: 700; letter-spacing: 0.6px;
+      padding: 1.5px 4px; border-radius: 3px;
     }
     .preset-name {
-      font-size: 10px; color: var(--text-dim); text-align: center;
-      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: 62px;
+      position: absolute; bottom: 0; left: 0; right: 0;
+      background: linear-gradient(transparent, rgba(0,0,0,0.88) 45%);
+      font-size: 9px; font-weight: 600; color: #f4f4f5; text-align: center;
+      padding: 10px 3px 4px; line-height: 1.1;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
-    .preset-card.active .preset-name { color: var(--accent); font-weight: 600; }
+    .preset-card.active .preset-name { color: var(--accent); }
 
     /* Crop & Photos */
     .crop-row, .photos-strip {
@@ -377,17 +417,19 @@
     .photo-item.active { border-color: var(--accent); }
     .photo-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
-    /* BOTTOM TAB BAR — Sleek Pro Navigation */
+    /* BOTTOM TAB BAR — Sleek Pro Navigation with edge fade */
     .tabbar {
       flex: 0 0 54px;
       display: flex; overflow-x: auto; scrollbar-width: none;
-      background: #0a0a0c;
-      border-top: 0.5px solid var(--border);
-      padding: 4px 6px 2px; gap: 2px;
+      background: #08080a;
+      border-top: 0.5px solid rgba(255,255,255,0.07);
+      padding: 4px 8px 2px; gap: 2px;
+      -webkit-mask-image: linear-gradient(to right, #000 90%, transparent 100%);
+      mask-image: linear-gradient(to right, #000 90%, transparent 100%);
     }
     .tabbar::-webkit-scrollbar { display: none; }
     .tab-btn {
-      flex: 0 0 58px; position: relative;
+      flex: 0 0 56px; position: relative;
       background: none; border: none; color: var(--muted);
       display: flex; flex-direction: column; align-items: center; justify-content: center;
       gap: 3px; cursor: pointer; font-size: 9.5px; font-weight: 500;
@@ -488,7 +530,10 @@
           <svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
         </button>
       </div>
-      <div class="brand">PHONG<span class="brand-pro">PRO</span></div>
+      <div class="brand-col">
+        <div class="brand">PHONG<span class="brand-pro">PRO</span></div>
+        <div class="brand-meta" id="photoMeta">STUDIO · RAW</div>
+      </div>
       <div class="top-group">
         <button class="icon-btn" id="btnHist" title="Biểu đồ màu RGB">
           <svg viewBox="0 0 24 24"><path d="M3 20h18"/><path d="M6 20V12"/><path d="M10 20V6"/><path d="M14 20V10"/><path d="M18 20V4"/></svg>
@@ -508,31 +553,34 @@
           <div class="face-guide-resize" id="faceResize">⤡</div>
         </div>
       </div>
-      <div class="zoom-pill" id="zoomPill">
-        <button class="zoom-btn" id="btnZoomOut" title="Thu nhỏ">−</button>
-        <button class="zoom-readout" id="btnZoomReset" title="Đặt lại vừa khung">100%</button>
-        <button class="zoom-btn" id="btnZoomIn" title="Phóng to">＋</button>
-      </div>
       <canvas id="histogram" width="128" height="54"></canvas>
       <div class="stage-badge" id="badge">Ảnh gốc</div>
-      <div class="eraser-hint" id="eraserHint">🪄 Tô trực tiếp lên vật thể cần xóa</div>
-      <div class="stage-fabs">
-        <div style="display:flex;gap:6px;">
-          <button class="fab fab-accent" id="btnAuto">
-            <svg viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg><span>Tự động</span>
-          </button>
-          <button class="fab fab-pink" id="btnAutoFace" style="display:none;">
-            <svg viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M4 16v2a2 2 0 0 0 2 2h2M16 20h2a2 2 0 0 0 2-2v-2"/><circle cx="12" cy="11" r="3"/></svg><span>Nhận diện</span>
-          </button>
-          <button class="fab fab-pink" id="btnFaceGuide" style="display:none;">
-            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/></svg><span>Khung mặt</span>
-          </button>
+      <div class="eraser-hint" id="eraserHint">Tô trực tiếp lên vật thể cần xóa</div>
+    </main>
+
+    <div class="hud-strip">
+      <div class="hud-group">
+        <div class="zoom-pill" id="zoomPill">
+          <button class="zoom-btn" id="btnZoomOut" title="Thu nhỏ">−</button>
+          <button class="zoom-readout" id="btnZoomReset" title="Đặt lại vừa khung">100%</button>
+          <button class="zoom-btn" id="btnZoomIn" title="Phóng to">＋</button>
         </div>
+        <button class="fab fab-pink" id="btnAutoFace" style="display:none;">
+          <svg viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M4 16v2a2 2 0 0 0 2 2h2M16 20h2a2 2 0 0 0 2-2v-2"/><circle cx="12" cy="11" r="3"/></svg><span>AI Mặt</span>
+        </button>
+        <button class="fab fab-pink" id="btnFaceGuide" style="display:none;">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/></svg><span>Khung</span>
+        </button>
+      </div>
+      <div class="hud-group">
+        <button class="fab fab-accent" id="btnAuto">
+          <svg viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg><span>Tự động</span>
+        </button>
         <button class="fab" id="btnCompare">
           <svg viewBox="0 0 24 24"><path d="M12 3v18"/><path d="M5 7h4v10H5z"/><path d="M15 7h4v10h-4z"/></svg><span>So sánh</span>
         </button>
       </div>
-    </main>
+    </div>
 
     <section class="panel" id="panel"></section>
 
@@ -1065,55 +1113,9 @@
       document.getElementById("btnRedo").disabled = historyIdx >= history.length - 1;
     }
 
-    // Generate 5 offline sample photos (including a stylized Portrait first for testing Beauty & Makeup!)
+    // Real editorial studio portrait + 3 scenic offline sample photos
     function generateSamplePhotos() {
       const specs = [
-        { name: "Chân dung mẫu", draw: (c, w, h) => {
-          const bg = c.createLinearGradient(0, 0, w, h);
-          bg.addColorStop(0, "#2f2a3b"); bg.addColorStop(0.5, "#473b52"); bg.addColorStop(1, "#1e1b26");
-          c.fillStyle = bg; c.fillRect(0, 0, w, h);
-          // Soft bokeh
-          [[0.18,0.22,80],[0.82,0.28,95],[0.25,0.75,70],[0.8,0.78,85]].forEach(([x,y,r]) => {
-            const rg = c.createRadialGradient(w*x,h*y,4,w*x,h*y,r);
-            rg.addColorStop(0, "rgba(255,210,180,0.22)"); rg.addColorStop(1, "transparent");
-            c.fillStyle = rg; c.fillRect(0,0,w,h);
-          });
-          // Hair back
-          c.fillStyle = "#1d1616";
-          c.beginPath(); c.ellipse(w*0.5, h*0.44, w*0.29, h*0.28, 0, 0, Math.PI*2); c.fill();
-          c.fillRect(w*0.23, h*0.44, w*0.54, h*0.36);
-          // Neck & shoulders
-          c.fillStyle = "#e6b89c";
-          c.fillRect(w*0.43, h*0.58, w*0.14, h*0.14);
-          c.fillStyle = "#f2f0f5";
-          c.beginPath(); c.ellipse(w*0.5, h*0.86, w*0.34, h*0.18, 0, 0, Math.PI*2); c.fill();
-          // Face oval
-          const fg = c.createRadialGradient(w*0.48, h*0.42, 20, w*0.5, h*0.45, w*0.24);
-          fg.addColorStop(0, "#f5cfb8"); fg.addColorStop(0.8, "#e5b296"); fg.addColorStop(1, "#cf9679");
-          c.fillStyle = fg;
-          c.beginPath(); c.ellipse(w*0.5, h*0.44, w*0.20, h*0.20, 0, 0, Math.PI*2); c.fill();
-          // Hair bangs
-          c.fillStyle = "#211919";
-          c.beginPath(); c.arc(w*0.5, h*0.39, w*0.22, Math.PI*1.08, Math.PI*1.92); c.fill();
-          // Subtle natural brows
-          c.strokeStyle = "rgba(60,42,35,0.65)"; c.lineWidth = 7; c.lineCap = "round";
-          c.beginPath(); c.moveTo(w*0.37, h*0.385); c.quadraticCurveTo(w*0.415, h*0.372, w*0.46, h*0.388); c.stroke();
-          c.beginPath(); c.moveTo(w*0.54, h*0.388); c.quadraticCurveTo(w*0.585, h*0.372, w*0.63, h*0.385); c.stroke();
-          // Eyes
-          [0.415, 0.585].forEach(ex => {
-            c.fillStyle = "#fff"; c.beginPath(); c.ellipse(w*ex, h*0.425, 24, 13, 0, 0, Math.PI*2); c.fill();
-            c.fillStyle = "#2b1d18"; c.beginPath(); c.arc(w*ex, h*0.425, 11, 0, Math.PI*2); c.fill();
-            c.fillStyle = "#fff"; c.beginPath(); c.arc(w*ex - 4, h*0.421, 3.5, 0, Math.PI*2); c.fill();
-          });
-          // Nose subtle shadow
-          c.strokeStyle = "rgba(165,108,82,0.45)"; c.lineWidth = 4;
-          c.beginPath(); c.moveTo(w*0.5, h*0.435); c.lineTo(w*0.495, h*0.495); c.quadraticCurveTo(w*0.5, h*0.505, w*0.515, h*0.495); c.stroke();
-          // Natural lips
-          c.fillStyle = "#d98d84";
-          c.beginPath(); c.ellipse(w*0.5, h*0.545, 34, 13, 0, 0, Math.PI*2); c.fill();
-          c.strokeStyle = "rgba(145,75,70,0.45)"; c.lineWidth = 2;
-          c.beginPath(); c.moveTo(w*0.455, h*0.545); c.lineTo(w*0.545, h*0.545); c.stroke();
-        }},
         { name: "Hoàng hôn núi", draw: (c, w, h) => {
           const g = c.createLinearGradient(0, 0, 0, h);
           g.addColorStop(0, "#1d2b53"); g.addColorStop(0.45, "#7e3b68"); g.addColorStop(0.72, "#f08a5d"); g.addColorStop(1, "#f9d56e");
@@ -1151,12 +1153,13 @@
           [[0.22,0.22,55],[0.3,0.2,40],[0.75,0.28,60],[0.82,0.26,42]].forEach(([x,y,r])=>{ c.beginPath(); c.arc(w*x,h*y,r,0,Math.PI*2); c.fill(); });
         }}
       ];
-      return specs.map(sp => {
+      const generated = specs.map(sp => {
         const cv = document.createElement("canvas");
         cv.width = 720; cv.height = 900;
         sp.draw(cv.getContext("2d"), 720, 900);
         return { name: sp.name, url: cv.toDataURL("image/jpeg", 0.92) };
       });
+      return [{ name: "Chân dung Studio", url: "./sample-portrait.jpg" }, ...generated];
     }
 
     const canvasWrap = document.getElementById("canvasWrap");
@@ -1717,6 +1720,8 @@
       workCtx.restore();
       baseImageData = workCtx.getImageData(0, 0, dw, dh);
       preview.width = dw; preview.height = dh;
+      const metaEl = document.getElementById("photoMeta");
+      if (metaEl) metaEl.textContent = `${sw} × ${sh} · 16-BIT`;
     }
 
     function getEffectiveParams(st) {
@@ -2509,18 +2514,19 @@
     function renderPresetThumbs() {
       if (!sourceImg) return;
       const tc = document.createElement("canvas");
-      tc.width = 72; tc.height = 72;
+      tc.width = 72; tc.height = 86;
       const tctx = tc.getContext("2d", { willReadFrequently: true });
       const sw = sourceImg.naturalWidth || sourceImg.width;
       const sh = sourceImg.naturalHeight || sourceImg.height;
-      const side = Math.min(sw, sh);
-      tctx.drawImage(sourceImg, (sw - side)/2, (sh - side)/2, side, side, 0, 0, 72, 72);
-      const baseThumb = tctx.getImageData(0, 0, 72, 72);
+      const sc = Math.max(72 / sw, 86 / sh);
+      const dw = sw * sc, dh = sh * sc;
+      tctx.drawImage(sourceImg, (72 - dw) / 2, (86 - dh) / 2, dw, dh);
+      const baseThumb = tctx.getImageData(0, 0, 72, 86);
       document.querySelectorAll(".preset-thumb canvas").forEach(cv => {
         const pid = cv.dataset.preset;
         const ctx = cv.getContext("2d");
-        const out = ctx.createImageData(72, 72);
-        applyAdjustments(baseThumb, out, getEffectiveParams({ ...DEFAULT_STATE, preset: pid, presetStrength: 100 }), 72, 72, null);
+        const out = ctx.createImageData(72, 86);
+        applyAdjustments(baseThumb, out, getEffectiveParams({ ...DEFAULT_STATE, preset: pid, presetStrength: 100 }), 72, 86, null);
         ctx.putImageData(out, 0, 0);
       });
     }
@@ -2552,10 +2558,10 @@
             ${visible.map(p => `
               <div class="preset-card ${state.preset === p.id ? "active" : ""}" data-preset="${p.id}">
                 <div class="preset-thumb">
-                  <canvas width="72" height="72" data-preset="${p.id}"></canvas>
+                  <canvas width="72" height="86" data-preset="${p.id}"></canvas>
                   ${p.id !== "goc" ? `<span class="preset-tag">${p.tag}</span>` : ""}
+                  <span class="preset-name">${p.name}</span>
                 </div>
-                <span class="preset-name">${p.name}</span>
               </div>
             `).join("")}
           </div>
