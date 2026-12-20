@@ -30,6 +30,7 @@ struct PhongWebView: UIViewRepresentable {
         let userContentController = WKUserContentController()
         userContentController.add(context.coordinator, name: "phongExport")
         userContentController.add(context.coordinator, name: "phongDetectFace")
+        userContentController.add(context.coordinator, name: "phongSegmentBg")
         config.userContentController = userContentController
 
         let webView = WKWebView(frame: .zero, configuration: config)
@@ -59,6 +60,8 @@ struct PhongWebView: UIViewRepresentable {
                 handleExport(message.body)
             } else if message.name == "phongDetectFace" {
                 handleDetectFace(message.body)
+            } else if message.name == "phongSegmentBg" {
+                handleSegmentBackground(message.body)
             }
         }
 
@@ -141,6 +144,67 @@ struct PhongWebView: UIViewRepresentable {
                     self?.sendLandmarksToJS(payload)
                 } catch {
                     self?.sendLandmarksToJS(nil)
+                }
+            }
+        }
+
+        // Apple Vision AI Background Matting (iOS 17+ Foreground Instance Mask, fallback iOS 15+ Accurate Person Segmentation)
+        private func handleSegmentBackground(_ body: Any) {
+            guard let dict = body as? [String: Any],
+                  let base64 = dict["data"] as? String,
+                  let data = Data(base64Encoded: base64),
+                  let uiImage = UIImage(data: data),
+                  let cgImage = uiImage.cgImage else {
+                sendBgMaskToJS(nil)
+                return
+            }
+
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let ciContext = CIContext()
+                let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+                var maskPixelBuffer: CVPixelBuffer?
+
+                if #available(iOS 17.0, *) {
+                    let fgReq = VNGenerateForegroundInstanceMaskRequest()
+                    if (try? handler.perform([fgReq])) != nil,
+                       let obs = fgReq.results?.first,
+                       !obs.allInstances.isEmpty,
+                       let buf = try? obs.generateScaledMaskForImage(forInstances: obs.allInstances, from: handler) {
+                        maskPixelBuffer = buf
+                    }
+                }
+
+                if maskPixelBuffer == nil {
+                    let personReq = VNGeneratePersonSegmentationRequest()
+                    personReq.qualityLevel = .accurate
+                    personReq.outputPixelFormat = kCVPixelFormatType_OneComponent8
+                    if (try? handler.perform([personReq])) != nil,
+                       let obs = personReq.results?.first {
+                        maskPixelBuffer = obs.pixelBuffer
+                    }
+                }
+
+                guard let buf = maskPixelBuffer else {
+                    self?.sendBgMaskToJS(nil)
+                    return
+                }
+                let ciImg = CIImage(cvPixelBuffer: buf)
+                guard let outCG = ciContext.createCGImage(ciImg, from: ciImg.extent),
+                      let pngData = UIImage(cgImage: outCG).pngData() else {
+                    self?.sendBgMaskToJS(nil)
+                    return
+                }
+                self?.sendBgMaskToJS(pngData.base64EncodedString())
+            }
+        }
+
+        private func sendBgMaskToJS(_ base64Png: String?) {
+            DispatchQueue.main.async { [weak self] in
+                guard let webView = self?.webView else { return }
+                if let b64 = base64Png {
+                    webView.evaluateJavaScript("window.__phongApplyBgMask && window.__phongApplyBgMask('\(b64)');", completionHandler: nil)
+                } else {
+                    webView.evaluateJavaScript("window.__phongApplyBgMask && window.__phongApplyBgMask(null);", completionHandler: nil)
                 }
             }
         }

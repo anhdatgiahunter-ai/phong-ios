@@ -422,6 +422,10 @@
         <svg viewBox="0 0 24 24"><path d="M9 11l6-6 3 3-6 6H9v-3z"/><path d="M5 19h14"/><path d="M7 15c1.5 1 3.5 1 5 0"/></svg>
         <span>Makeup</span>
       </button>
+      <button class="tab-btn" data-tab="cutout">
+        <svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>
+        <span>Tách nền</span>
+      </button>
       <button class="tab-btn" data-tab="light">
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/></svg>
         <span>Ánh sáng</span>
@@ -455,11 +459,54 @@
 
   <div class="toast" id="toast"></div>
   <input type="file" id="fileInput" accept="image/*">
+  <input type="file" id="bgFileInput" accept="image/*" style="display:none;">
 
   <script type="module">
-    import { FilesetResolver, FaceLandmarker } from "./mediapipe/vision_bundle.js";
+    import { FilesetResolver, FaceLandmarker, ImageSegmenter } from "./mediapipe/vision_bundle.js";
     let mpLandmarker = null;
     let mpLoading = null;
+    let mpSegmenter = null;
+    let mpSegLoading = null;
+
+    async function getMediaPipeSegmenter() {
+      if (mpSegmenter) return mpSegmenter;
+      if (mpSegLoading) return mpSegLoading;
+      mpSegLoading = (async () => {
+        const vision = await FilesetResolver.forVisionTasks("./mediapipe");
+        mpSegmenter = await ImageSegmenter.createFromOptions(vision, {
+          baseOptions: {
+            modelAssetPath: "./mediapipe/selfie_multiclass_256x256.tflite",
+            delegate: "CPU"
+          },
+          runningMode: "IMAGE",
+          outputCategoryMask: false,
+          outputConfidenceMasks: true
+        });
+        return mpSegmenter;
+      })();
+      return mpSegLoading;
+    }
+
+    window.__phongRunSegmenter = async (canvas) => {
+      try {
+        const seg = await getMediaPipeSegmenter();
+        const res = seg.segment(canvas);
+        if (!res || !res.confidenceMasks || res.confidenceMasks.length === 0) return null;
+        // Class 0 is Background probability (0..1) -> foreground alpha = 1 - bgProb
+        const bgMask = res.confidenceMasks[0];
+        const mw = bgMask.width, mh = bgMask.height;
+        const bgFloat = bgMask.getAsFloat32Array();
+        const alpha = new Float32Array(mw * mh);
+        for (let i = 0; i < alpha.length; i++) {
+          alpha[i] = Math.max(0, Math.min(1, 1.0 - bgFloat[i]));
+        }
+        res.close();
+        return { width: mw, height: mh, alpha };
+      } catch (err) {
+        console.warn("MediaPipe ImageSegmenter error:", err);
+        return null;
+      }
+    };
 
     async function getMediaPipeLandmarker() {
       if (mpLandmarker) return mpLandmarker;
@@ -576,6 +623,12 @@
       blushAlpha: 0, blushColor: "#f2798f",
       browAlpha: 0, browColor: "#3a2a24",
       lashAlpha: 0,
+      // Background Removal / Cutout
+      bgEnabled: false,
+      bgMode: "transparent",
+      bgFeather: 18,
+      bgRefine: 0,
+      bgBlurAmt: 14,
       // Face Anchor (normalized 0..1) + optional exact landmarks from Apple Vision / Auto-Detect
       faceX: 0.5, faceY: 0.44, faceR: 0.24,
       landmarks: null,
@@ -745,6 +798,8 @@
     let workCanvas = document.createElement("canvas");
     let workCtx = workCanvas.getContext("2d", { willReadFrequently: true });
     let baseImageData = null;
+    let fgMaskData = null; // { width, height, alpha: Float32Array(0..1) }
+    let bgCustomImg = null;
     let samplePhotos = [];
     let activePhotoIdx = 0;
 
@@ -880,13 +935,69 @@
       img.onload = () => {
         sourceImg = img;
         state.landmarks = null;
+        fgMaskData = null;
+        state.bgEnabled = false;
         prepareBaseBitmap();
         render();
         syncFaceGuideUI();
-        if (activeTab === "presets") renderPanel();
+        if (activeTab === "presets" || activeTab === "cutout") renderPanel();
         autoDetectFace(false);
       };
       img.src = url;
+    }
+
+    // AI Background Removal (Apple Vision Neural Engine on iPhone + MediaPipe Selfie Multiclass 6-class offline!)
+    window.__phongApplyBgMask = (base64Png) => {
+      if (!base64Png) {
+        runMediaPipeSegment();
+        return;
+      }
+      const mImg = new Image();
+      mImg.onload = () => {
+        const mc = document.createElement("canvas");
+        mc.width = mImg.width; mc.height = mImg.height;
+        const mctx = mc.getContext("2d", { willReadFrequently: true });
+        mctx.drawImage(mImg, 0, 0);
+        const md = mctx.getImageData(0, 0, mc.width, mc.height).data;
+        const alpha = new Float32Array(mc.width * mc.height);
+        for (let i = 0; i < alpha.length; i++) alpha[i] = md[i * 4] / 255;
+        fgMaskData = { width: mc.width, height: mc.height, alpha };
+        state.bgEnabled = true;
+        pushHistory(); render(); renderPanel();
+        showToast("✂️ Đã tách nền chuẩn (Apple Vision AI)");
+      };
+      mImg.src = "data:image/png;base64," + base64Png;
+    };
+
+    async function runMediaPipeSegment() {
+      if (!window.__phongRunSegmenter || !baseImageData) {
+        showToast("Không tải được mô hình AI tách nền");
+        return;
+      }
+      const seg = await window.__phongRunSegmenter(workCanvas);
+      if (!seg) {
+        showToast("Không nhận diện được chủ thể để tách nền");
+        return;
+      }
+      fgMaskData = seg;
+      state.bgEnabled = true;
+      pushHistory(); render(); renderPanel();
+      showToast("✂️ Đã tách nền chuẩn (AI Multiclass)");
+    }
+
+    async function runBackgroundCutout() {
+      if (!baseImageData) return;
+      showToast("✂️ AI đang tách nền & xử lý viền tóc…");
+      // Tier 1: Native iOS Apple Vision (iOS 17+ Foreground Instance / iOS 15+ Accurate Person)
+      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.phongSegmentBg) {
+        try {
+          const b64 = workCanvas.toDataURL("image/jpeg", 0.88).split(",")[1];
+          window.webkit.messageHandlers.phongSegmentBg.postMessage({ data: b64 });
+          return;
+        } catch (_) {}
+      }
+      // Tier 2: Offline MediaPipe Selfie Multiclass AI
+      await runMediaPipeSegment();
     }
 
     // Automatic REAL Human Face & 478-Point Landmark Detection:
@@ -1538,6 +1649,109 @@
       }
     }
 
+    // Build high-res refined alpha mask canvas from AI confidence matte
+    function buildRefinedSubjectCanvas(subjectCanvas, w, h, st) {
+      if (!fgMaskData) return subjectCanvas;
+      const mw = fgMaskData.width, mh = fgMaskData.height, ma = fgMaskData.alpha;
+      const maskCanvas = document.createElement("canvas");
+      maskCanvas.width = mw; maskCanvas.height = mh;
+      const mctx = maskCanvas.getContext("2d");
+      const mImg = mctx.createImageData(mw, mh);
+      const md = mImg.data;
+      // Refine threshold (-50..+50) shifts the matte boundary inward/outward cleanly
+      const center = 0.50 - (st.bgRefine / 100) * 0.38;
+      const softness = Math.max(0.04, 0.08 + (st.bgFeather / 100) * 0.34);
+      const lo = center - softness * 0.5;
+      const hi = center + softness * 0.5;
+      for (let i = 0; i < ma.length; i++) {
+        let a = (ma[i] - lo) / (hi - lo);
+        a = a < 0 ? 0 : a > 1 ? 1 : a;
+        // Smoothstep S-curve for silky hair edges
+        a = a * a * (3 - 2 * a);
+        const p = i * 4;
+        md[p] = 255; md[p + 1] = 255; md[p + 2] = 255; md[p + 3] = Math.round(a * 255);
+      }
+      mctx.putImageData(mImg, 0, 0);
+
+      // Smooth upscale + optional feather blur
+      const hiMask = document.createElement("canvas");
+      hiMask.width = w; hiMask.height = h;
+      const hmCtx = hiMask.getContext("2d");
+      hmCtx.imageSmoothingEnabled = true;
+      hmCtx.imageSmoothingQuality = "high";
+      const blurPx = (st.bgFeather / 100) * 3.5;
+      if (blurPx > 0.2) hmCtx.filter = `blur(${blurPx.toFixed(1)}px)`;
+      hmCtx.drawImage(maskCanvas, 0, 0, w, h);
+
+      const cutCanvas = document.createElement("canvas");
+      cutCanvas.width = w; cutCanvas.height = h;
+      const cctx = cutCanvas.getContext("2d");
+      cctx.drawImage(subjectCanvas, 0, 0);
+      cctx.globalCompositeOperation = "destination-in";
+      cctx.drawImage(hiMask, 0, 0);
+      return cutCanvas;
+    }
+
+    function drawBackgroundLayer(ctx, w, h, st, subjectCanvas, forExport) {
+      if (st.bgMode === "transparent") {
+        if (forExport) return; // True alpha PNG on export!
+        const sz = 14;
+        for (let y = 0; y < h; y += sz) {
+          for (let x = 0; x < w; x += sz) {
+            ctx.fillStyle = ((x / sz + y / sz) & 1) ? "#2a2a32" : "#1c1c22";
+            ctx.fillRect(x, y, sz, sz);
+          }
+        }
+      } else if (st.bgMode === "blur") {
+        ctx.save();
+        ctx.filter = `blur(${Math.max(4, st.bgBlurAmt)}px)`;
+        ctx.drawImage(subjectCanvas, -12, -12, w + 24, h + 24);
+        ctx.restore();
+      } else if (st.bgMode === "white") {
+        ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, w, h);
+      } else if (st.bgMode === "black") {
+        ctx.fillStyle = "#0b0b0e"; ctx.fillRect(0, 0, w, h);
+      } else if (st.bgMode === "idblue") {
+        ctx.fillStyle = "#2b6cb0"; ctx.fillRect(0, 0, w, h);
+      } else if (st.bgMode === "pink") {
+        const g = ctx.createLinearGradient(0, 0, w, h);
+        g.addColorStop(0, "#ffd6e4"); g.addColorStop(1, "#ff9ebb");
+        ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+      } else if (st.bgMode === "studio") {
+        const g = ctx.createRadialGradient(w*0.5, h*0.38, 20, w*0.5, h*0.5, Math.max(w, h)*0.72);
+        g.addColorStop(0, "#4b5563"); g.addColorStop(1, "#111827");
+        ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+      } else if (st.bgMode === "custom" && bgCustomImg) {
+        const iw = bgCustomImg.naturalWidth || bgCustomImg.width;
+        const ih = bgCustomImg.naturalHeight || bgCustomImg.height;
+        const sc = Math.max(w / iw, h / ih);
+        const dw = iw * sc, dh = ih * sc;
+        ctx.drawImage(bgCustomImg, (w - dw) / 2, (h - dh) / 2, dw, dh);
+      }
+    }
+
+    function renderToCanvas(targetCtx, w, h, forExport = false) {
+      const warped = applyLiquifyWarp(baseImageData, w, h, state);
+      const out = targetCtx.createImageData(w, h);
+      applyAdjustments(warped, out, getEffectiveParams(state), w, h, state);
+
+      const subjCanvas = document.createElement("canvas");
+      subjCanvas.width = w; subjCanvas.height = h;
+      const sctx = subjCanvas.getContext("2d");
+      sctx.putImageData(out, 0, 0);
+      applyMakeupOverlay(sctx, w, h, state);
+
+      targetCtx.clearRect(0, 0, w, h);
+      if (state.bgEnabled && fgMaskData) {
+        drawBackgroundLayer(targetCtx, w, h, state, subjCanvas, forExport);
+        const cut = buildRefinedSubjectCanvas(subjCanvas, w, h, state);
+        targetCtx.drawImage(cut, 0, 0);
+      } else {
+        targetCtx.drawImage(subjCanvas, 0, 0);
+      }
+      if (showHistogram && !forExport) drawHistogram(out);
+    }
+
     let rafId = 0;
     function render() {
       cancelAnimationFrame(rafId);
@@ -1547,12 +1761,7 @@
           pctx.putImageData(baseImageData, 0, 0);
           return;
         }
-        const warped = applyLiquifyWarp(baseImageData, baseImageData.width, baseImageData.height, state);
-        const out = pctx.createImageData(warped.width, warped.height);
-        applyAdjustments(warped, out, getEffectiveParams(state), warped.width, warped.height, state);
-        pctx.putImageData(out, 0, 0);
-        applyMakeupOverlay(pctx, warped.width, warped.height, state);
-        if (showHistogram) drawHistogram(out);
+        renderToCanvas(pctx, baseImageData.width, baseImageData.height, false);
       });
     }
 
@@ -1735,6 +1944,76 @@
           pushHistory(); render(); renderPanel();
         });
         panel.querySelectorAll("[data-part]").forEach(b => b.onclick = () => { activeMakeupPart = b.dataset.part; renderPanel(); });
+      } else if (activeTab === "cutout") {
+        const bgModes = [
+          { id: "transparent", label: "Trong suốt" },
+          { id: "blur", label: "Xóa phông" },
+          { id: "white", label: "Trắng" },
+          { id: "black", label: "Đen" },
+          { id: "idblue", label: "Xanh thẻ" },
+          { id: "pink", label: "Hồng phấn" },
+          { id: "studio", label: "Studio" },
+          { id: "custom", label: "🖼 Ảnh nền" }
+        ];
+        panel.innerHTML = `
+          <div class="slider-header">
+            <span class="slider-title">Tách nền AI (Tóc & Chủ thể)</span>
+            <div style="display:flex;gap:6px;">
+              <button class="pill-btn pill-export" id="btnRunCutout" style="height:26px;padding:0 10px;font-size:11.5px;">✂️ ${state.bgEnabled ? "Tách lại AI" : "Tách nền AI"}</button>
+              ${state.bgEnabled ? `<button class="reset-link" id="btnClearCutout">Tắt</button>` : ""}
+            </div>
+          </div>
+          <div class="preset-cats">
+            ${bgModes.map(m => `<button class="cat-pill ${state.bgEnabled && state.bgMode === m.id ? "active" : ""}" data-bgmode="${m.id}">${m.label}</button>`).join("")}
+          </div>
+          ${state.bgEnabled ? `
+          <div class="hsl-sliders">
+            <div class="mini-row">
+              <span class="mini-lbl">Mượt viền</span>
+              <input type="range" class="ios-slider" id="bgFeather" min="0" max="100" value="${state.bgFeather}">
+              <span class="mini-val" id="bgFeatherVal">${state.bgFeather}</span>
+            </div>
+            <div class="mini-row">
+              <span class="mini-lbl">Sát viền</span>
+              <input type="range" class="ios-slider" id="bgRefine" min="-50" max="50" value="${state.bgRefine}">
+              <span class="mini-val" id="bgRefineVal">${state.bgRefine > 0 ? "+"+state.bgRefine : state.bgRefine}</span>
+            </div>
+            ${state.bgMode === "blur" ? `
+            <div class="mini-row">
+              <span class="mini-lbl">Độ mờ</span>
+              <input type="range" class="ios-slider" id="bgBlur" min="4" max="32" value="${state.bgBlurAmt}">
+              <span class="mini-val" id="bgBlurVal">${state.bgBlurAmt}</span>
+            </div>` : ""}
+          </div>` : `<div style="font-size:11.5px;color:var(--muted);padding:2px 0;">Bấm <b>✂️ Tách nền AI</b> để tự động tách người/tóc siêu mịn (hỗ trợ lưu PNG trong suốt, xóa phông DSLR, hoặc ghép phông nền mới).</div>`}
+        `;
+        document.getElementById("btnRunCutout").onclick = () => runBackgroundCutout();
+        const clr = document.getElementById("btnClearCutout");
+        if (clr) clr.onclick = () => { state.bgEnabled = false; pushHistory(); render(); renderPanel(); };
+        panel.querySelectorAll("[data-bgmode]").forEach(btn => btn.onclick = async () => {
+          const mode = btn.dataset.bgmode;
+          if (mode === "custom") {
+            document.getElementById("bgFileInput").click();
+            return;
+          }
+          state.bgMode = mode;
+          if (!fgMaskData) { await runBackgroundCutout(); }
+          else { state.bgEnabled = true; pushHistory(); render(); renderPanel(); }
+        });
+        const bf = document.getElementById("bgFeather");
+        if (bf) {
+          bf.oninput = () => { state.bgFeather = Number(bf.value); document.getElementById("bgFeatherVal").textContent = state.bgFeather; render(); };
+          bf.onchange = () => pushHistory();
+        }
+        const br = document.getElementById("bgRefine");
+        if (br) {
+          br.oninput = () => { const n = Number(br.value); state.bgRefine = n; document.getElementById("bgRefineVal").textContent = n > 0 ? "+"+n : String(n); render(); };
+          br.onchange = () => pushHistory();
+        }
+        const bb = document.getElementById("bgBlur");
+        if (bb) {
+          bb.oninput = () => { state.bgBlurAmt = Number(bb.value); document.getElementById("bgBlurVal").textContent = state.bgBlurAmt; render(); };
+          bb.onchange = () => pushHistory();
+        }
       } else if (activeTab === "curve") {
         const chMeta = [
           { id: "rgb", label: "RGB", color: "#f5f5f7" },
@@ -1978,9 +2257,33 @@
     ["pointerdown", "touchstart"].forEach(ev => cmpBtn.addEventListener(ev, startCompare));
     ["pointerup", "pointerleave", "pointercancel", "touchend"].forEach(ev => window.addEventListener(ev, endCompare));
 
+    document.getElementById("bgFileInput").onchange = async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const img = new Image();
+      img.onload = async () => {
+        bgCustomImg = img;
+        state.bgMode = "custom";
+        if (!fgMaskData) await runBackgroundCutout();
+        else { state.bgEnabled = true; pushHistory(); render(); renderPanel(); }
+        showToast("🖼 Đã ghép nền mới: " + file.name);
+      };
+      img.src = URL.createObjectURL(file);
+      e.target.value = "";
+    };
+
     document.getElementById("btnExport").onclick = () => {
-      const dataUrl = preview.toDataURL("image/jpeg", 0.94);
-      const filename = "Phong_" + Date.now() + ".jpg";
+      const isTransparentPng = state.bgEnabled && fgMaskData && state.bgMode === "transparent";
+      let dataUrl;
+      if (isTransparentPng) {
+        const ex = document.createElement("canvas");
+        ex.width = preview.width; ex.height = preview.height;
+        renderToCanvas(ex.getContext("2d", { willReadFrequently: true }), ex.width, ex.height, true);
+        dataUrl = ex.toDataURL("image/png");
+      } else {
+        dataUrl = preview.toDataURL("image/jpeg", 0.94);
+      }
+      const filename = "Phong_" + Date.now() + (isTransparentPng ? ".png" : ".jpg");
       if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.phongExport) {
         window.webkit.messageHandlers.phongExport.postMessage({ filename, data: dataUrl.split(",")[1] });
         showToast("Đang mở bảng chia sẻ iPhone…");
