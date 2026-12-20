@@ -886,6 +886,7 @@
       vipFrame: "none",
       frameDateStamp: false,
       frameNum: 14,
+      frameBorderPct: 7,
       eraserSize: 24,
       // Face Anchor (normalized 0..1) + optional exact landmarks from Apple Vision / Auto-Detect
       faceX: 0.5, faceY: 0.44, faceR: 0.24,
@@ -1893,23 +1894,33 @@
       ctx.restore();
     }
 
-    // Authentic Film Lab Borders (Noritsu / Frontier / Hasselblad 120 / Darkroom / Contact Sheet / Slide / Instant)
+    // Clean White Film-Lab Print Borders (ZERO text / ZERO numbers) + Optional Classic 35mm/120 Lab Strips
+    const WHITE_BORDER_IDS = new Set([
+      "white_lab", "white_pure", "white_cream", "white_shadow",
+      "white_blackline", "white_bottom", "white_pillar", "white_topbot"
+    ]);
+
     const FILM_FRAMES = [
       { id: "none", tag: "OFF", tc: "t-bw", label: "Không viền", desc: "Ảnh tràn viền gốc" },
+      { id: "white_lab", tag: "LAB", tc: "t-inst", label: "Viền Lab trắng", desc: "Viền giấy ảnh lab trắng dịu sạch không chữ" },
+      { id: "white_pure", tag: "TRẮNG", tc: "t-bw", label: "Trắng tinh", desc: "Viền trắng tinh gọn gàng 4 cạnh không số" },
+      { id: "white_cream", tag: "KEM", tc: "t-kodak", label: "Giấy kem Lab", desc: "Viền giấy ảnh cổ điển ngà kem ấm áp" },
+      { id: "white_shadow", tag: "IN 3D", tc: "t-pro", label: "Giấy nổi 3D", desc: "Viền trắng sạch có bóng giấy ảnh nổi nhẹ" },
+      { id: "white_blackline", tag: "FULL", tc: "t-pro", label: "Trắng + Viền đen", desc: "Viền trắng kèm mép đen mỏng chuẩn scan lab" },
+      { id: "white_bottom", tag: "ĐÁY", tc: "t-inst", label: "Viền đáy dày", desc: "Viền trắng sạch chừa lề đáy dày kiểu ảnh in" },
+      { id: "white_pillar", tag: "SÁCH", tc: "t-fuji", label: "Viền 2 bên rộng", desc: "Viền trắng rộng 2 bên chuẩn sách ảnh Nhật" },
+      { id: "white_topbot", tag: "CINE", tc: "t-bw", label: "Viền trên dưới", desc: "Viền trắng sạch cạnh trên dưới kiểu điện ảnh" },
       { id: "lab_35mm_light", tag: "35MM", tc: "t-kodak", label: "35mm Lab sáng", desc: "Lỗ răng cưa sáng chuẩn máy scan lab + mã DX" },
       { id: "lab_35mm_dark", tag: "35MM", tc: "t-bw", label: "35mm Lab đen", desc: "Dải âm bản 35mm nền tối sang trọng" },
       { id: "lab_35mm_horiz", tag: "CINE", tc: "t-cine", label: "35mm Ngang", desc: "Cuộn phim răng cưa trên-dưới kiểu điện ảnh" },
       { id: "lab_35mm_burn", tag: "00A", tc: "t-cine", label: "35mm Cháy sáng", desc: "Tấm đầu cuộn #00 rò sáng đỏ cam từ lab" },
-      { id: "lab_black_carrier", tag: "LAB", tc: "t-pro", label: "Viền đen Lab", desc: "Scan full viền đen nhám Noritsu / Frontier" },
       { id: "lab_120_medium", tag: "120", tc: "t-kodak", label: "Medium 120", desc: "Phim 120 Hasselblad (2 khía chữ V + mã 6×7)" },
-      { id: "lab_contact", tag: "PROOF", tc: "t-cine", label: "Contact Sheet", desc: "Tờ in thử phòng tối + nét bút chì đỏ Magnum" },
-      { id: "lab_darkroom", tag: "PRINT", tc: "t-pro", label: "Rọi phòng tối", desc: "Giấy ảnh cotton thủ công + viền khung rọi đen" },
-      { id: "lab_print_white", tag: "4×6", tc: "t-inst", label: "Rửa Lab Trắng", desc: "Viền giấy ảnh 4×6 bóng trả từ tiệm rửa phim" },
+      { id: "lab_contact", tag: "PROOF", tc: "t-cine", label: "Contact Sheet", desc: "Tờ in thử phòng tối + nét bút chì đỏ" },
       { id: "lab_slide", tag: "E-6", tc: "t-slide", label: "Slide Dương bản", desc: "Khung bìa phim dương bản Kodachrome / E-6" },
-      { id: "polaroid", tag: "POLA", tc: "t-inst", label: "Polaroid", desc: "Khung ảnh chụp lấy liền Polaroid 600 cổ điển" },
-      { id: "instax", tag: "INSTAX", tc: "t-inst", label: "Instax Mini", desc: "Khung thẻ Fujifilm Instax Mini viền trắng" },
-      { id: "leica", tag: "LEICA", tc: "t-bw", label: "Khung Leica", desc: "Khung trắng chấm đỏ + thông số cuộn phim" },
-      { id: "date", tag: "DATE", tc: "t-cine", label: "Chỉ dấu ngày", desc: "Dấu ngày LED cam Contax / Mju II không viền" }
+      { id: "polaroid", tag: "POLA", tc: "t-inst", label: "Polaroid", desc: "Khung ảnh chụp lấy liền Polaroid 600" },
+      { id: "instax", tag: "INSTAX", tc: "t-inst", label: "Instax Mini", desc: "Khung thẻ Fujifilm Instax Mini" },
+      { id: "leica", tag: "LEICA", tc: "t-bw", label: "Khung Leica", desc: "Khung trắng chấm đỏ + thông số phim" },
+      { id: "date", tag: "DATE", tc: "t-cine", label: "Chỉ dấu ngày", desc: "Dấu ngày LED cam Contax / Mju II" }
     ];
 
     function getFilmStockMeta(st) {
@@ -2139,7 +2150,106 @@
         return inner;
       };
 
-      if (f === "lab_35mm_light" || f === "lab_35mm_dark" || f === "lab_35mm_burn") {
+      const bPct = Math.max(0.02, Math.min(0.24, (st.frameBorderPct ?? 7) / 100));
+
+      if (f === "white_lab" || f === "white_pure" || f === "white_cream" || f === "white_shadow") {
+        // Pure Clean Film-Lab White Print Border — ZERO text, ZERO numbers, ZERO stretching!
+        const inner = cloneSource();
+        const pad = Math.round(Math.min(w, h) * bPct);
+        // Uniform scale keeps 100% original aspect ratio inside balanced white border
+        const availW = w - pad * 2, availH = h - pad * 2;
+        const sc = Math.min(availW / w, availH / h);
+        const pw = Math.round(w * sc), ph = Math.round(h * sc);
+        const px = Math.round((w - pw) * 0.5), py = Math.round((h - ph) * 0.5);
+        photoRect = { x: px, y: py, w: pw, h: ph };
+
+        ctx.fillStyle = f === "white_pure" ? "#ffffff" : f === "white_cream" ? "#f2ede1" : "#faf9f6";
+        ctx.fillRect(0, 0, w, h);
+
+        if (f === "white_shadow") {
+          ctx.save();
+          ctx.shadowColor = "rgba(0, 0, 0, 0.22)";
+          ctx.shadowBlur = Math.max(6, Math.round(Math.min(w, h) * 0.028));
+          ctx.shadowOffsetY = Math.max(2, Math.round(Math.min(w, h) * 0.008));
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(px, py, pw, ph);
+          ctx.restore();
+        } else {
+          // Ultra-delicate recessed photographic paper hairline (invisible-clean, just gives real print depth!)
+          ctx.fillStyle = f === "white_cream" ? "rgba(60,48,32,0.09)" : "rgba(0,0,0,0.06)";
+          ctx.fillRect(px - 1, py - 1, pw + 2, ph + 2);
+        }
+        drawPhotoInGate(ctx, inner, px, py, pw, ph, 0, false);
+
+      } else if (f === "white_blackline") {
+        // Clean White Lab Scan Border + Subtle Hand-Filed Black Negative Carrier Edge — ZERO text, ZERO numbers!
+        const inner = cloneSource();
+        const outer = Math.round(Math.min(w, h) * bPct);
+        const blackT = Math.max(2, Math.round(Math.min(w, h) * 0.017));
+        const availW = w - (outer + blackT) * 2, availH = h - (outer + blackT) * 2;
+        const sc = Math.min(availW / w, availH / h);
+        const pw = Math.round(w * sc), ph = Math.round(h * sc);
+        const px = Math.round((w - pw) * 0.5), py = Math.round((h - ph) * 0.5);
+        photoRect = { x: px, y: py, w: pw, h: ph };
+
+        ctx.fillStyle = "#faf9f6";
+        ctx.fillRect(0, 0, w, h);
+        drawFiledBlackBorder(ctx, px, py, pw, ph, blackT, true);
+        drawPhotoInGate(ctx, inner, px, py, pw, ph, Math.max(1, Math.round(w * 0.002)), false);
+
+      } else if (f === "white_bottom") {
+        // Clean White Print with Deeper Bottom Margin (Minimalist Polaroid / Gallery Print — ZERO text, ZERO numbers!)
+        const inner = cloneSource();
+        const pad = Math.round(Math.min(w, h) * Math.max(0.035, bPct * 0.85));
+        const bot = Math.round(h * Math.min(0.28, bPct * 1.9 + 0.055));
+        const availW = w - pad * 2, availH = h - pad - bot;
+        const sc = Math.min(availW / w, availH / h);
+        const pw = Math.round(w * sc), ph = Math.round(h * sc);
+        const px = Math.round((w - pw) * 0.5);
+        const py = Math.round(pad + (availH - ph) * 0.5);
+        photoRect = { x: px, y: py, w: pw, h: ph };
+
+        ctx.fillStyle = "#faf9f5";
+        ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = "rgba(0,0,0,0.08)";
+        ctx.fillRect(px - 1, py - 1, pw + 2, ph + 2);
+        drawPhotoInGate(ctx, inner, px, py, pw, ph, 0, false);
+
+      } else if (f === "white_pillar") {
+        // Japanese Photobook Wide Side White Margins — ZERO text, ZERO numbers!
+        const inner = cloneSource();
+        const side = Math.round(w * Math.min(0.26, bPct * 1.65 + 0.04));
+        const topBot = Math.round(h * Math.max(0.025, bPct * 0.55));
+        const availW = w - side * 2, availH = h - topBot * 2;
+        const sc = Math.min(availW / w, availH / h);
+        const pw = Math.round(w * sc), ph = Math.round(h * sc);
+        const px = Math.round((w - pw) * 0.5), py = Math.round((h - ph) * 0.5);
+        photoRect = { x: px, y: py, w: pw, h: ph };
+
+        ctx.fillStyle = "#faf9f6";
+        ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = "rgba(0,0,0,0.06)";
+        ctx.fillRect(px - 1, py - 1, pw + 2, ph + 2);
+        drawPhotoInGate(ctx, inner, px, py, pw, ph, 0, false);
+
+      } else if (f === "white_topbot") {
+        // Clean Cinema White Top & Bottom Matte — ZERO text, ZERO numbers!
+        const inner = cloneSource();
+        const side = Math.round(w * Math.max(0.02, bPct * 0.45));
+        const tb = Math.round(h * Math.min(0.24, bPct * 1.5 + 0.04));
+        const availW = w - side * 2, availH = h - tb * 2;
+        const sc = Math.min(availW / w, availH / h);
+        const pw = Math.round(w * sc), ph = Math.round(h * sc);
+        const px = Math.round((w - pw) * 0.5), py = Math.round((h - ph) * 0.5);
+        photoRect = { x: px, y: py, w: pw, h: ph };
+
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = "rgba(0,0,0,0.05)";
+        ctx.fillRect(px - 1, py - 1, pw + 2, ph + 2);
+        drawPhotoInGate(ctx, inner, px, py, pw, ph, 0, false);
+
+      } else if (f === "lab_35mm_light" || f === "lab_35mm_dark" || f === "lab_35mm_burn") {
         const backlit = f !== "lab_35mm_dark";
         const isBurn = f === "lab_35mm_burn";
         const inner = cloneSource();
@@ -3943,7 +4053,7 @@
         if (!cached) {
           ctx.clearRect(0, 0, 72, 86);
           ctx.drawImage(getBaseCanvas(), 0, 0);
-          applyVipFrame(ctx, 72, 86, { ...state, vipFrame: fid, frameDateStamp: fid === "date" });
+          applyVipFrame(ctx, 72, 86, { ...state, vipFrame: fid, frameDateStamp: fid === "date", frameBorderPct: 10 });
           cached = ctx.getImageData(0, 0, 72, 86);
           frameThumbCache.set(cacheKey, cached);
         } else {
@@ -4050,21 +4160,36 @@
         }
       } else if (activeTab === "frames") {
         const curF = FILM_FRAMES.find(x => x.id === state.vipFrame) || FILM_FRAMES[0];
-        const stock = getFilmStockMeta(state);
+        const isCleanWhite = WHITE_BORDER_IDS.has(state.vipFrame);
+        const isNumberedStrip = !isCleanWhite && state.vipFrame !== "none" && state.vipFrame !== "date";
         const prevStrip = panel.querySelector(".presets-strip");
         if (prevStrip) frameStripScrollLeft = prevStrip.scrollLeft;
         const fnum = String(state.frameNum || 14).padStart(2, "0");
         panel.innerHTML = `
+          ${isCleanWhite ? `
+          <div>
+            <div class="slider-header">
+              <div style="display:flex;align-items:baseline;min-width:0;overflow:hidden;">
+                <span class="slider-title" style="flex:0 0 auto;">⬜ ${curF.label}</span>
+                <span class="preset-desc">· Độ dày viền</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;flex:0 0 auto;">
+                <button class="frame-toggle ${state.frameDateStamp ? "active" : ""}" id="btnFrameDate">Ngày '26</button>
+                <span class="slider-val" id="frameBorderVal">${state.frameBorderPct}%</span>
+              </div>
+            </div>
+            <input type="range" class="ios-slider" id="frameBorderSlider" min="2" max="20" value="${state.frameBorderPct}">
+          </div>` : `
           <div class="slider-header">
             <div style="display:flex;align-items:baseline;min-width:0;overflow:hidden;">
               <span class="slider-title" style="flex:0 0 auto;">🎞 ${curF.label}</span>
-              <span class="preset-desc">· ${curF.id === "none" ? stock.code : curF.desc}</span>
+              <span class="preset-desc">· ${curF.desc}</span>
             </div>
             <div style="display:flex;align-items:center;gap:5px;flex:0 0 auto;">
               <button class="frame-toggle ${state.frameDateStamp ? "active" : ""}" id="btnFrameDate">Ngày '26</button>
-              <button class="frame-toggle" id="btnFrameNum">#${fnum}A ↻</button>
+              ${isNumberedStrip ? `<button class="frame-toggle" id="btnFrameNum">#${fnum}A ↻</button>` : ""}
             </div>
-          </div>
+          </div>`}
           <div class="presets-strip">
             ${FILM_FRAMES.map(f => `
               <div class="preset-card ${state.vipFrame === f.id ? "active" : ""}" data-framecard="${f.id}">
@@ -4085,12 +4210,23 @@
           state.vipFrame = el.dataset.framecard;
           pushHistory(); render(); renderPanel();
         });
-        document.getElementById("btnFrameDate").onclick = () => {
+        const fbs = document.getElementById("frameBorderSlider");
+        if (fbs) {
+          fbs.oninput = () => {
+            state.frameBorderPct = Number(fbs.value);
+            document.getElementById("frameBorderVal").textContent = state.frameBorderPct + "%";
+            renderFast();
+          };
+          fbs.onchange = () => { pushHistory(); render(); };
+        }
+        const fbd = document.getElementById("btnFrameDate");
+        if (fbd) fbd.onclick = () => {
           if (newStrip) frameStripScrollLeft = newStrip.scrollLeft;
           state.frameDateStamp = !state.frameDateStamp;
           pushHistory(); render(); renderPanel();
         };
-        document.getElementById("btnFrameNum").onclick = () => {
+        const fbn = document.getElementById("btnFrameNum");
+        if (fbn) fbn.onclick = () => {
           if (newStrip) frameStripScrollLeft = newStrip.scrollLeft;
           const seq = [1, 4, 7, 12, 14, 18, 24, 27, 32, 36];
           const curIdx = seq.indexOf(state.frameNum);
